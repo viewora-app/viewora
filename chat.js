@@ -1371,22 +1371,18 @@ window.vieworaConfirm = vieworaConfirm;
     ====================================================== */
 
     async function ensureChat() {
-        const now = serverTimestamp();
         const myUID = state.currentUser.uid;
         const chatId = state.chatId;
         const peer = targetUid;
+        const now = Date.now();
 
-        // Parallel membership + inbox seed (non-blocking where possible)
-        const tasks = [];
-        tasks.push(
-            db.ref("chatMembers/" + chatId + "/" + myUID).set(true).catch(function (e) {
-                console.warn("chatMembers self", e);
-            })
-        );
-        tasks.push(
-            db.ref("chatMembers/" + chatId + "/" + peer).set(true).catch(function () {})
-        );
-        tasks.push(
+        // Critical: members + chatMembers so READ rules allow messages
+        const ops = [
+            db.ref("chatMembers/" + chatId + "/" + myUID).set(true),
+            db.ref("chatMembers/" + chatId + "/" + peer).set(true).catch(function () {}),
+            db.ref("vieworaChats/" + chatId + "/members/" + myUID).set(true),
+            db.ref("vieworaChats/" + chatId + "/members/" + peer).set(true).catch(function () {}),
+            db.ref("vieworaChats/" + chatId + "/updatedAt").set(now).catch(function () {}),
             db.ref("userChats/" + myUID + "/" + chatId).update({
                 chatId: chatId,
                 userId: peer,
@@ -1396,25 +1392,14 @@ window.vieworaConfirm = vieworaConfirm;
                 username: String(state.otherUser.username || "").replace(/^@/, ""),
                 photoURL: state.otherUser.photo || DEFAULT_AVATAR,
                 profilePhoto: state.otherUser.photo || DEFAULT_AVATAR,
-                updatedAt: Date.now(),
-                lastMessageTime: Date.now(),
-                lastMessageAt: Date.now()
-            }).catch(function (e) {
-                console.warn("own userChats seed:", e);
-            })
-        );
-        tasks.push(
-            db.ref("vieworaChats/" + chatId).update({
-                updatedAt: Date.now(),
-                members: (function () {
-                    var o = {};
-                    o[myUID] = true;
-                    o[peer] = true;
-                    return o;
-                })()
-            }).catch(function () {})
-        );
-        await Promise.all(tasks);
+                updatedAt: now
+            }).catch(function (e) { console.warn("userChats seed", e); })
+        ];
+        await Promise.all(ops.map(function (p) {
+            return Promise.resolve(p).catch(function (e) {
+                console.warn("ensureChat op", e && (e.code || e.message));
+            });
+        }));
     }
 
 
@@ -1516,25 +1501,30 @@ window.vieworaConfirm = vieworaConfirm;
         } catch (_) {}
 
         var base = messagesRef();
-        var PAGE_SIZE = 50;
+        var PAGE_SIZE = 80;
 
-        // Bootstrap: last N messages only (fast)
-        var query = base.orderByChild("createdAt").limitToLast(PAGE_SIZE);
-        // Fallback if createdAt missing on old data — also try limitToLast on key
-        query.once("value").then(function (snap) {
-            var count = 0;
-            if (snap && snap.exists()) {
-                count = ingestSnap(snap, true);
-            }
-            // Fallback: if empty, try unordered last keys (legacy messages without createdAt index)
-            if (!count) {
-                return base.limitToLast(PAGE_SIZE).once("value").then(function (snap2) {
+        function loadAllFallbacks() {
+            // 1) Key order last N (works without index, always)
+            return base.limitToLast(PAGE_SIZE).once("value").then(function (snap) {
+                var count = ingestSnap(snap, true);
+                if (count > 0) return count;
+                // 2) orderByChild createdAt
+                return base.orderByChild("createdAt").limitToLast(PAGE_SIZE).once("value").then(function (snap2) {
                     count = ingestSnap(snap2, true);
-                    return count;
+                    if (count > 0) return count;
+                    // 3) Full once (small chats)
+                    return base.once("value").then(function (snap3) {
+                        return ingestSnap(snap3, true);
+                    });
                 });
-            }
-            return count;
-        }).then(function (count) {
+            });
+        }
+
+        // Re-ensure membership then load
+        Promise.resolve()
+            .then(function () { return ensureChat(); })
+            .then(function () { return loadAllFallbacks(); })
+            .then(function (count) {
             state._msgBootstrapped = true;
             scheduleRender(true);
             try { markIncomingAsSeen(); } catch (_) {}
@@ -3533,32 +3523,17 @@ window.vieworaConfirm = vieworaConfirm;
 
             text,
 
-            createdAt:
-                serverTimestamp(),
-
-            deliveredAt:
-                null,
-
-            seenAt:
-                null,
-
-            edited:
-                false,
-
-            pinned:
-                false,
-
-            deletedForEveryone:
-                false
-
+            createdAt: Date.now(),
+            timestamp: Date.now(),
+            deliveredAt: null,
+            seenAt: null,
+            edited: false,
+            pinned: false,
+            deletedForEveryone: false
         };
 
         if (state.replyTo) {
-
-            message.replyTo =
-                {
-                    ...state.replyTo
-                };
+            message.replyTo = { ...state.replyTo };
         }
 
         state.isSendingMessage = true;
@@ -3611,6 +3586,34 @@ window.vieworaConfirm = vieworaConfirm;
             toWrite.deliveredAt = null;
             toWrite.seenAt = null;
             await messageRef.set(toWrite);
+            // Persist in local map under REAL id so back/reopen still shows until server read
+            try {
+                if (state.messages && state.messages.set) {
+                    state.messages.set(messageRef.key, Object.assign({}, toWrite, {
+                        id: messageRef.key,
+                        pending: false,
+                        sending: false,
+                        status: "sent",
+                        createdAt: toWrite.createdAt || Date.now(),
+                        _serverConfirmed: true
+                    }));
+                    // drop temp
+                    try {
+                        state.messages.forEach(function (m, id) {
+                            if (id !== messageRef.key && m && m.pending && m.text === toWrite.text) {
+                                state.messages.delete(id);
+                            }
+                        });
+                    } catch (_) {}
+                    try {
+                        sessionStorage.setItem(
+                            "viewora_chat_cache_" + state.chatId,
+                            JSON.stringify(sortedMessages().slice(-80))
+                        );
+                    } catch (_) {}
+                    try { renderMessages(); } catch (_) {}
+                }
+            } catch (_) {}
             // Local confirm so clock upgrades immediately
             try {
                 if (state.messages && state.messages.set) {
@@ -6832,13 +6835,15 @@ async function vieworaMaybeMarkRequest(peerUid, chatId) {
                 else if (typeof renderOtherUser === "function") renderOtherUser();
             } catch (_) {}
 
-            // Start messages ASAP (don't wait mute/block)
+            // Membership FIRST so message READ is allowed by rules
+            try { await ensureChat(); } catch (e) { console.warn("ensureChat", e); }
+
+            // Then load messages (rules need members/chatId)
             listenMessages();
 
-            // Parallel: profile + membership + mute/block
+            // Parallel non-blocking
             await Promise.all([
                 loadOtherUser().catch(function (e) { console.warn(e); }),
-                ensureChat().catch(function (e) { console.warn(e); }),
                 (typeof loadMuteState === "function" ? loadMuteState() : Promise.resolve()).catch(function () {}),
                 (typeof loadBlockState === "function" ? loadBlockState() : Promise.resolve()).catch(function () {})
             ]);
