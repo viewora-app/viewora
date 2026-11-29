@@ -2253,7 +2253,7 @@ function isFollow(notification) {
                 return;
             }
 
-            await Promise.all([
+            await Promise.allSettled([
                 db.ref("following/" + myUID + "/" + targetUID).set(true),
                 db.ref("followers/" + targetUID + "/" + myUID).set(true),
                 db.ref("users/" + myUID + "/following/" + targetUID).set(true),

@@ -1987,30 +1987,30 @@ async function resolveProfileFromPost() {
                 snapshot.val() === true ||
                 snapshot.val() === 1;
 
+            const likedByRef = db.ref("posts/" + post.id + "/likedBy/" + uid);
+
             if (liked) {
-
-                await ref.remove();
-
-                setLikedUI(
-                    article,
-                    false
-                );
-
+                await Promise.all([
+                    ref.remove().catch(function () {}),
+                    likedByRef.remove().catch(function () {})
+                ]);
+                setLikedUI(article, false);
             } else {
-
-                await ref.set(true);
-
-                setLikedUI(
-                    article,
-                    true
-                );
-
+                await Promise.all([
+                    ref.set(true).catch(function () {}),
+                    likedByRef.set(true).catch(function () {})
+                ]);
+                setLikedUI(article, true);
             }
 
-            await loadLikeCount(
-                article,
-                post
-            );
+            // Persist count under allowed field
+            try {
+                const tree = await db.ref("posts/" + post.id + "/likedBy").once("value");
+                const count = tree.exists() ? Object.keys(tree.val() || {}).length : 0;
+                await db.ref("posts/" + post.id + "/likesCount").set(count);
+            } catch (_) {}
+
+            await loadLikeCount(article, post);
 
         } catch (error) {
 
@@ -2084,12 +2084,7 @@ async function resolveProfileFromPost() {
             currentUser.uid;
 
         const ref =
-            db.ref(
-                "savedPosts/" +
-                uid +
-                "/" +
-                post.id
-            );
+            db.ref("saved/" + uid + "/" + post.id);
 
         const button =
             article.querySelector(

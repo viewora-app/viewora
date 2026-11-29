@@ -1371,179 +1371,315 @@ window.vieworaConfirm = vieworaConfirm;
     ====================================================== */
 
     async function ensureChat() {
-
-        const now =
-            serverTimestamp();
-
+        const now = serverTimestamp();
         const myUID = state.currentUser.uid;
         const chatId = state.chatId;
+        const peer = targetUid;
 
-        // 1) Membership first — required by rules for read/write on vieworaChats
-        try {
-            await db.ref("chatMembers/" + chatId + "/" + myUID).set(true);
-        } catch (e) {
-            console.warn("chatMembers self write:", e);
-        }
-        // Peer cannot always be written by us under strict rules; try best-effort
-        try {
-            await db.ref("chatMembers/" + chatId + "/" + targetUid).set(true);
-        } catch (e) {
-            console.warn("chatMembers peer write (may need rules):", e);
-        }
-
-        // 2) Own inbox only (rules: userChats/$uid write if auth.uid === $uid)
-        try {
-            await db.ref("userChats/" + myUID + "/" + chatId).update({
+        // Parallel membership + inbox seed (non-blocking where possible)
+        const tasks = [];
+        tasks.push(
+            db.ref("chatMembers/" + chatId + "/" + myUID).set(true).catch(function (e) {
+                console.warn("chatMembers self", e);
+            })
+        );
+        tasks.push(
+            db.ref("chatMembers/" + chatId + "/" + peer).set(true).catch(function () {})
+        );
+        tasks.push(
+            db.ref("userChats/" + myUID + "/" + chatId).update({
                 chatId: chatId,
-                userId: targetUid,
-                peerId: targetUid,
-                peerUid: targetUid,
+                userId: peer,
+                peerId: peer,
+                peerUid: peer,
                 name: state.otherUser.name || "User",
                 username: String(state.otherUser.username || "").replace(/^@/, ""),
                 photoURL: state.otherUser.photo || DEFAULT_AVATAR,
                 profilePhoto: state.otherUser.photo || DEFAULT_AVATAR,
-                updatedAt: now,
-                lastMessageTime: now,
-                lastMessageAt: now,
-                unread: 0,
-                unreadCount: 0
-            });
-        } catch (e) {
-            console.warn("own userChats seed:", e);
-            throw e;
-        }
-
-        // 3) Chat meta — only if rules allow participant writes
-        try {
-            await db.ref("vieworaChats/" + chatId).update({
-                updatedAt: now,
-                ["participants/" + myUID]: true,
-                ["participants/" + targetUid]: true,
-                ["participantData/" + myUID + "/name"]:
-                    state.currentUser.displayName ||
-                    state.currentUser.email ||
-                    "Viewora User",
-                ["participantData/" + targetUid + "/name"]:
-                    state.otherUser.name || "User"
-            });
-        } catch (e) {
-            // Non-fatal if meta write blocked — messaging can still work via messages path
-            console.warn("vieworaChats meta (check rules):", e);
-        }
-
-        // 4) Do NOT write other user's userChats from client (permission_denied).
-        //    Inbox for peer is updated on send via transaction in send path / reliability layer.
+                updatedAt: Date.now(),
+                lastMessageTime: Date.now(),
+                lastMessageAt: Date.now()
+            }).catch(function (e) {
+                console.warn("own userChats seed:", e);
+            })
+        );
+        tasks.push(
+            db.ref("vieworaChats/" + chatId).update({
+                updatedAt: Date.now(),
+                members: (function () {
+                    var o = {};
+                    o[myUID] = true;
+                    o[peer] = true;
+                    return o;
+                })()
+            }).catch(function () {})
+        );
+        await Promise.all(tasks);
     }
 
 
-    /* ======================================================
-       MESSAGE LISTENER
-    ====================================================== */
-
     function listenMessages() {
+        // Detach previous
+        try {
+            if (state.messagesListener) {
+                var L = state.messagesListener;
+                if (L.ref && L.callback) L.ref.off("value", L.callback);
+                if (L.refAdded && L.onAdded) L.refAdded.off("child_added", L.onAdded);
+                if (L.refChanged && L.onChanged) L.refChanged.off("child_changed", L.onChanged);
+                if (L.refRemoved && L.onRemoved) L.refRemoved.off("child_removed", L.onRemoved);
+                if (L.query && L.onAdded) L.query.off("child_added", L.onAdded);
+            }
+        } catch (_) {}
 
-        const ref =
-            messagesRef();
+        state._msgBootstrapped = false;
+        state._oldestCreatedAt = null;
+        state._loadingOlder = false;
+        state._hasMoreOlder = true;
+        state._renderTimer = null;
 
-        const callback =
-            snapshot => {
+        function normalizeMsg(id, message) {
+            if (!message) return null;
+            var created = Number(message.createdAt || message.timestamp || message.time || 0) || Date.now();
+            var st = String(message.status || "").toLowerCase();
+            var status = "sent";
+            if (message.seenAt || message.seen || st === "seen" || st === "read") status = "seen";
+            else if (message.deliveredAt || message.delivered || st === "delivered") status = "delivered";
+            else if (st === "sending" || message.pending || message.sending) status = "sending";
+            else if (st === "failed") status = "failed";
+            else status = st || "sent";
+            return Object.assign({}, message, {
+                id: id,
+                createdAt: created,
+                pending: false,
+                sending: false,
+                _serverConfirmed: true,
+                status: status
+            });
+        }
 
-                const data =
-                    snapshot.val();
-
-                if (!data) {
-
-                    state.messages.clear();
-
+        function scheduleRender(forceScroll) {
+            if (state._renderTimer) clearTimeout(state._renderTimer);
+            state._renderTimer = setTimeout(function () {
+                try {
                     renderMessages();
-
-                    return;
-                }
-
-                const prevCount = state.messages.size;
-                let gotIncoming = false;
-
-                state.messages.clear();
-
-                Object.entries(data)
-                    .forEach(
-                        ([id, message]) => {
-
-                            if (!message) {
-                                return;
-                            }
-
-                            state.messages.set(
-                                id,
-                                {
-                                    ...message,
-                                    id,
-                                    pending: false,
-                                    sending: false,
-                                    _serverConfirmed: true,
-                                    status: message.seenAt || message.seen || message.status === "seen"
-                                        ? "seen"
-                                        : (message.deliveredAt || message.status === "delivered"
-                                            ? "delivered"
-                                            : (message.status === "sending" ? "sent" : (message.status || "sent")))
-                                }
-                            ); /* VIEWORA_CLEAR_PENDING */
-
-                            if (
-                                message.senderId &&
-                                message.senderId !== state.currentUser.uid
-                            ) {
-                                // will detect growth below
-                            }
-                        }
-                    );
-
-                if (state.messages.size > prevCount && prevCount > 0) {
-                    // New message while chat open
-                    const last = sortedMessages().slice(-1)[0];
-                    if (
-                        last &&
-                        last.senderId !== state.currentUser.uid &&
-                        !state.muted
-                    ) {
-                        gotIncoming = true;
+                    if (forceScroll) {
+                        setTimeout(function () { try { scrollToBottom(true); } catch (_) {} }, 30);
                     }
+                } catch (e) { console.warn("renderMessages", e); }
+                try { hideLoading(); } catch (_) {}
+            }, 40);
+        }
+
+        function ingestSnap(snap, clearFirst) {
+            if (clearFirst) {
+                // Keep optimistic pending sends
+                var pending = [];
+                try {
+                    state.messages.forEach(function (m, id) {
+                        if (m && (m.pending || m.sending || String(m.id || "").indexOf("temp_") === 0)) {
+                            pending.push([id, m]);
+                        }
+                    });
+                } catch (_) {}
+                state.messages.clear();
+                pending.forEach(function (p) { state.messages.set(p[0], p[1]); });
+            }
+            if (!snap || !snap.forEach) return 0;
+            var n = 0;
+            snap.forEach(function (child) {
+                var m = normalizeMsg(child.key, child.val());
+                if (!m) return;
+                // skip if deleted for me
+                state.messages.set(child.key, m);
+                n++;
+                var c = Number(m.createdAt || 0);
+                if (state._oldestCreatedAt == null || c < state._oldestCreatedAt) {
+                    state._oldestCreatedAt = c;
                 }
+            });
+            return n;
+        }
 
-                renderMessages();
-
-                markIncomingAsSeen();
-
-                if (gotIncoming) {
-                    playMessageTone();
+        // Instant paint from session cache (previous chat history)
+        try {
+            var cacheKey = "viewora_chat_cache_" + state.chatId;
+            var raw = sessionStorage.getItem(cacheKey);
+            if (raw) {
+                var arr = JSON.parse(raw);
+                if (Array.isArray(arr) && arr.length) {
+                    arr.forEach(function (m) {
+                        if (m && m.id) state.messages.set(m.id, m);
+                    });
+                    scheduleRender(true);
                 }
+            }
+        } catch (_) {}
+
+        var base = messagesRef();
+        var PAGE_SIZE = 50;
+
+        // Bootstrap: last N messages only (fast)
+        var query = base.orderByChild("createdAt").limitToLast(PAGE_SIZE);
+        // Fallback if createdAt missing on old data — also try limitToLast on key
+        query.once("value").then(function (snap) {
+            var count = 0;
+            if (snap && snap.exists()) {
+                count = ingestSnap(snap, true);
+            }
+            // Fallback: if empty, try unordered last keys (legacy messages without createdAt index)
+            if (!count) {
+                return base.limitToLast(PAGE_SIZE).once("value").then(function (snap2) {
+                    count = ingestSnap(snap2, true);
+                    return count;
+                });
+            }
+            return count;
+        }).then(function (count) {
+            state._msgBootstrapped = true;
+            scheduleRender(true);
+            try { markIncomingAsSeen(); } catch (_) {}
+            try { clearMyUnread(); } catch (_) {}
+            try { hideLoading(); } catch (_) {}
+
+            // Cache for next open
+            try {
+                var list = sortedMessages().slice(-80);
+                sessionStorage.setItem(
+                    "viewora_chat_cache_" + state.chatId,
+                    JSON.stringify(list)
+                );
+            } catch (_) {}
+
+            // Live updates: child_added after bootstrap
+            var startAt = state._oldestCreatedAt;
+            // Listen all new children by key (works without order)
+            var onAdded = function (child) {
+                if (!state._msgBootstrapped) return;
+                // Skip Firebase's initial child_added dump for already-loaded messages
+                if (state.messages.has(child.key)) return;
+                var m = normalizeMsg(child.key, child.val());
+                if (!m) return;
+                var existed = false;
+                state.messages.set(child.key, m);
+                // Remove matching temp optimistic
+                try {
+                    state.messages.forEach(function (om, oid) {
+                        if (oid !== child.key && om && om.pending && om.text && m.text && om.text === m.text && (om.senderId === m.senderId)) {
+                            state.messages.delete(oid);
+                        }
+                    });
+                } catch (_) {}
+                var isMine = m.senderId === (state.currentUser && state.currentUser.uid);
+                scheduleRender(!existed && (isMine || isNearBottom()));
+                if (!isMine && !existed) {
+                    try { markIncomingAsSeen(); } catch (_) {}
+                    try {
+                        if (!state.muted && typeof playMessageTone === "function") playMessageTone();
+                    } catch (_) {}
+                }
+                try {
+                    var list = sortedMessages().slice(-80);
+                    sessionStorage.setItem("viewora_chat_cache_" + state.chatId, JSON.stringify(list));
+                } catch (_) {}
+            };
+            var onChanged = function (child) {
+                var m = normalizeMsg(child.key, child.val());
+                if (!m) return;
+                state.messages.set(child.key, m);
+                scheduleRender(false);
+            };
+            var onRemoved = function (child) {
+                state.messages.delete(child.key);
+                scheduleRender(false);
             };
 
-        ref.on(
-            "value",
-            callback
-        );
+            base.on("child_added", onAdded);
+            base.on("child_changed", onChanged);
+            base.on("child_removed", onRemoved);
 
-        
-    // Never leave loading/connecting stuck on slow phones
-    try {
-        setTimeout(function () { try { hideLoading(); } catch (_) {} }, 400);
-        setTimeout(function () { try { hideLoading(); } catch (_) {} }, 2000);
-        setTimeout(function () {
-            try {
-                hideLoading();
-                var st = document.getElementById("peerStatus") || document.querySelector(".peerStatus, .headerStatus");
-                if (st && /connect/i.test(st.textContent || "")) {
-                    st.textContent = "Tap to refresh";
+            state.messagesListener = {
+                ref: base,
+                refAdded: base,
+                refChanged: base,
+                refRemoved: base,
+                onAdded: onAdded,
+                onChanged: onChanged,
+                onRemoved: onRemoved,
+                callback: null
+            };
+        }).catch(function (err) {
+            console.warn("[VIEWORA] messages load", err);
+            try { hideLoading(); } catch (_) {}
+            // Last resort full value once
+            base.limitToLast(PAGE_SIZE).once("value").then(function (snap) {
+                ingestSnap(snap, true);
+                state._msgBootstrapped = true;
+                scheduleRender(true);
+            }).catch(function () {
+                scheduleRender(false);
+            });
+        });
+
+        // Load older on scroll to top
+        if (chatContainer && !chatContainer.__vieworaOlderBound) {
+            chatContainer.__vieworaOlderBound = true;
+            chatContainer.addEventListener("scroll", function () {
+                if (state._loadingOlder || !state._hasMoreOlder) return;
+                if (chatContainer.scrollTop > 80) return;
+                loadOlderMessages();
+            }, { passive: true });
+        }
+
+        // Safety hide loading
+        setTimeout(function () { try { hideLoading(); } catch (_) {} }, 600);
+        setTimeout(function () { try { hideLoading(); } catch (_) {} }, 2500);
+    }
+
+    async function loadOlderMessages() {
+        if (state._loadingOlder || !state._hasMoreOlder) return;
+        if (state._oldestCreatedAt == null) return;
+        state._loadingOlder = true;
+        var prevHeight = chatContainer ? chatContainer.scrollHeight : 0;
+        var prevTop = chatContainer ? chatContainer.scrollTop : 0;
+        try {
+            var snap = await messagesRef()
+                .orderByChild("createdAt")
+                .endAt(state._oldestCreatedAt - 1)
+                .limitToLast(40)
+                .once("value");
+            if (!snap.exists()) {
+                state._hasMoreOlder = false;
+                return;
+            }
+            var added = 0;
+            snap.forEach(function (child) {
+                if (state.messages.has(child.key)) return;
+                var m = child.val() || {};
+                var created = Number(m.createdAt || m.timestamp || 0) || 0;
+                state.messages.set(child.key, Object.assign({}, m, {
+                    id: child.key,
+                    createdAt: created,
+                    status: m.seenAt || m.seen ? "seen" : (m.deliveredAt ? "delivered" : (m.status || "sent")),
+                    _serverConfirmed: true
+                }));
+                added++;
+                if (state._oldestCreatedAt == null || created < state._oldestCreatedAt) {
+                    state._oldestCreatedAt = created;
                 }
-            } catch (_) {}
-        }, 5000);
-    } catch (_) {}
-
-state.messagesListener = {
-            ref,
-            callback
-        };
+            });
+            if (added === 0) state._hasMoreOlder = false;
+            renderMessages();
+            if (chatContainer) {
+                var newHeight = chatContainer.scrollHeight;
+                chatContainer.scrollTop = prevTop + (newHeight - prevHeight);
+            }
+        } catch (e) {
+            console.warn("loadOlderMessages", e);
+            // If index missing, stop trying
+            state._hasMoreOlder = false;
+        } finally {
+            state._loadingOlder = false;
+        }
     }
 
 
@@ -6690,48 +6826,49 @@ async function vieworaMaybeMarkRequest(peerUid, chatId) {
                     targetUid
                 );
 
-            await loadOtherUser();
+            // Paint header from URL instantly (no wait)
+            try {
+                if (typeof updateChatHeader === "function") updateChatHeader();
+                else if (typeof renderOtherUser === "function") renderOtherUser();
+            } catch (_) {}
 
-            await ensureChat();
-
-            await loadMuteState();
-
-            await loadBlockState();
-
-            setOwnPresence();
-
-            watchPresence();
-
+            // Start messages ASAP (don't wait mute/block)
             listenMessages();
 
+            // Parallel: profile + membership + mute/block
+            await Promise.all([
+                loadOtherUser().catch(function (e) { console.warn(e); }),
+                ensureChat().catch(function (e) { console.warn(e); }),
+                (typeof loadMuteState === "function" ? loadMuteState() : Promise.resolve()).catch(function () {}),
+                (typeof loadBlockState === "function" ? loadBlockState() : Promise.resolve()).catch(function () {})
+            ]);
+
+            try {
+                if (typeof updateChatHeader === "function") updateChatHeader();
+                else if (typeof renderOtherUser === "function") renderOtherUser();
+            } catch (_) {}
+
+            setOwnPresence();
+            watchPresence();
             listenTyping();
-
             bindEvents();
-
             bindModalBackdrops();
-
             autoResizeInput();
-
             updateComposerMode();
 
-            // Opening chat → clear unread badge (force)
             clearMyUnread();
-            setTimeout(clearMyUnread, 400);
-            setTimeout(clearMyUnread, 1500);
+            setTimeout(clearMyUnread, 300);
+            setTimeout(clearMyUnread, 1200);
             document.addEventListener("visibilitychange", function () {
-                if (document.visibilityState === "visible") clearMyUnread();
+                if (document.visibilityState === "visible") {
+                    clearMyUnread();
+                    try { markIncomingAsSeen(); } catch (_) {}
+                }
             });
 
             hideLoading();
-
-            setTimeout(
-                () => {
-
-                    scrollToBottom();
-
-                },
-                120
-            );
+            setTimeout(function () { try { scrollToBottom(true); } catch (_) {} }, 80);
+            setTimeout(function () { try { scrollToBottom(true); } catch (_) {} }, 400);
 
             console.log(
                 "Viewora Chat initialized.",
@@ -6771,14 +6908,18 @@ async function vieworaMaybeMarkRequest(peerUid, chatId) {
 
         try {
 
-            if (
-                state.messagesListener
-            ) {
-
-                state.messagesListener.ref.off(
-                    "value",
-                    state.messagesListener.callback
-                );
+            if (state.messagesListener) {
+                try {
+                    var L = state.messagesListener;
+                    if (L.ref && L.callback) L.ref.off("value", L.callback);
+                    if (L.refAdded && L.onAdded) L.refAdded.off("child_added", L.onAdded);
+                    if (L.refChanged && L.onChanged) L.refChanged.off("child_changed", L.onChanged);
+                    if (L.refRemoved && L.onRemoved) L.refRemoved.off("child_removed", L.onRemoved);
+                    if (L.ref && !L.onAdded) {
+                        try { L.ref.off("value", L.callback); } catch (_) {}
+                    }
+                } catch (_) {}
+                state.messagesListener = null;
             }
 
             if (

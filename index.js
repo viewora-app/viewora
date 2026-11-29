@@ -2638,70 +2638,78 @@
     async function hydratePostLikes() {
         if (!feedContainer) return;
         const uid = getMyUID();
-        const cards = feedContainer.querySelectorAll(".vieworaPostCard[data-post-id]");
+        const cards = feedContainer.querySelectorAll(
+            ".vieworaPostCard[data-post-id], .postCard[data-post-id], article[data-post-id]"
+        );
         if (!cards.length) return;
 
         await Promise.all(
             Array.from(cards).map(async (card) => {
                 const postId = card.dataset.postId;
                 if (!postId) return;
-                const button = card.querySelector('[data-action="like"]');
-                if (!button) return;
-
+                const button =
+                    card.querySelector('[data-action="like"]') ||
+                    card.querySelector(".like-btn") ||
+                    card.querySelector(".likeAction");
                 try {
-                    // Prefer postLikes, fallback to likes (posts.js path)
                     let liked = false;
                     if (uid) {
-                        const [a, b] = await Promise.all([
-                            db.ref("postLikes/" + postId + "/" + uid).once("value"),
-                            db.ref("likes/" + postId + "/" + uid).once("value")
+                        const snaps = await Promise.all([
+                            db.ref("posts/" + postId + "/likedBy/" + uid).once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; }),
+                            db.ref("postLikes/" + postId + "/" + uid).once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; }),
+                            db.ref("likes/" + postId + "/" + uid).once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; })
                         ]);
                         liked =
-                            a.exists() ||
-                            b.val() === true ||
-                            b.val() === 1 ||
-                            (b.exists() && b.val() !== false && b.val() !== null);
+                            snaps[0].exists() ||
+                            snaps[1].exists() ||
+                            snaps[2].val() === true ||
+                            snaps[2].val() === 1 ||
+                            (snaps[2].exists() && snaps[2].val() !== false && snaps[2].val() !== null);
                     }
 
-                    // Count from like nodes (source of truth)
                     let count = 0;
                     try {
-                        const [c1, c2] = await Promise.all([
-                            db.ref("postLikes/" + postId).once("value"),
-                            db.ref("likes/" + postId).once("value")
-                        ]);
-                        const keys = new Set();
-                        if (c1.exists()) {
-                            Object.keys(c1.val() || {}).forEach((k) => keys.add(k));
-                        }
-                        if (c2.exists()) {
-                            const v = c2.val() || {};
-                            Object.keys(v).forEach((k) => {
-                                const item = v[k];
-                                if (
-                                    item === true ||
-                                    item === 1 ||
-                                    (item && typeof item === "object")
-                                ) {
-                                    keys.add(k);
-                                }
-                            });
-                        }
-                        count = keys.size;
-                    } catch (_) {
-                        const label = button.querySelector("span");
-                        const parsed = Number(
-                            (label && label.textContent.replace(/[^\d.KM]/gi, "")) || 0
-                        );
-                        count = Number.isFinite(parsed) ? parsed : 0;
+                        const tree = await db.ref("posts/" + postId + "/likedBy").once("value");
+                        if (tree.exists()) count = Object.keys(tree.val() || {}).length;
+                    } catch (_) {}
+                    if (!count) {
+                        try {
+                            const tree = await db.ref("postLikes/" + postId).once("value");
+                            if (tree.exists()) count = Object.keys(tree.val() || {}).length;
+                        } catch (_) {}
+                    }
+                    if (!count) {
+                        try {
+                            const tree = await db.ref("likes/" + postId).once("value");
+                            if (tree.exists()) {
+                                const v = tree.val() || {};
+                                count = Object.keys(v).filter(function (k) {
+                                    var item = v[k];
+                                    return item === true || item === 1 || (item && typeof item === "object");
+                                }).length;
+                            }
+                        } catch (_) {}
+                    }
+                    // Fallback to post field if numeric
+                    if (!count) {
+                        try {
+                            const p = await db.ref("posts/" + postId + "/likesCount").once("value");
+                            const n = Number(p.val());
+                            if (isFinite(n) && n > 0) count = n;
+                        } catch (_) {}
                     }
 
-                    setPostLikedUI(button, liked, count);
-                    // Keep posts node count in sync (non-blocking)
-                    if (count >= 0) {
-                        db.ref("posts/" + postId)
-                            .update({ likes: count, likesCount: count })
-                            .catch(() => {});
+                    card.dataset.likeCount = String(count);
+                    card.dataset.liked = liked ? "1" : "0";
+                    if (button) {
+                        button.classList.toggle("liked", !!liked);
+                        const icon = button.querySelector("i");
+                        const span = button.querySelector(".likeCountSpan") || button.querySelector(".like-count");
+                        if (icon) {
+                            icon.className = liked ? "fa-solid fa-heart" : "fa-regular fa-heart";
+                            icon.style.color = liked ? "#ff2d55" : "";
+                        }
+                        if (span) span.textContent = count > 0 ? String(count) : "";
                     }
                 } catch (err) {
                     console.warn("hydrate like failed:", postId, err);
@@ -2710,73 +2718,15 @@
         );
     }
 
-    /* Like locks + spam for posts */
-    const postLikeInFlight = new Set();
-    const postLikeSpam = {};
-    const POST_LIKE_SPAM_LIMIT = 6;
-    const POST_LIKE_SPAM_WINDOW = 12000;
-
-    function trackPostLikeSpam(postId) {
-        const now = Date.now();
-        const arr = (postLikeSpam[postId] || []).filter(
-            (t) => now - t < POST_LIKE_SPAM_WINDOW
-        );
-        arr.push(now);
-        postLikeSpam[postId] = arr;
-        return arr.length;
-    }
-
-        function showPostLikeSpamWarning() {
-        const msg =
-            "Please do not spam likes. Rapid like / unlike is against Viewora Community Guidelines. Repeated abuse may lead to account suspension.";
-        try {
-            var existing = document.getElementById("vieworaSpamSheet");
-            if (existing) existing.remove();
-            var wrap = document.createElement("div");
-            wrap.id = "vieworaSpamSheet";
-            wrap.className = "vieworaSpamSheet";
-            wrap.innerHTML =
-                '<div class="vieworaSpamBackdrop" data-close="1"></div>' +
-                '<div class="vieworaSpamCard" role="dialog" aria-modal="true">' +
-                '<div class="vieworaSpamIcon"><i class="fa-solid fa-shield-halved"></i></div>' +
-                '<h3>Community Guidelines</h3>' +
-                '<p>' + msg + '</p>' +
-                '<button type="button" class="vieworaSpamOk" data-close="1">Got it</button>' +
-                '</div>';
-            document.body.appendChild(wrap);
-            requestAnimationFrame(function () { wrap.classList.add("show"); });
-            wrap.addEventListener("click", function (e) {
-                if (!e.target.closest("[data-close]")) return;
-                wrap.classList.remove("show");
-                setTimeout(function () { try { wrap.remove(); } catch (_) {} }, 220);
-            });
-        } catch (_) {
-            try { showToast(msg); } catch (__) {}
-        }
-    }
-
-    function setPostLikedUI(button, liked, count) {
-        if (!button) return;
-        const icon = button.querySelector("i");
-        const label = button.querySelector("span");
-        button.classList.toggle("liked", !!liked);
-        if (icon) {
-            icon.className = liked
-                ? "fa-solid fa-heart"
-                : "fa-regular fa-heart";
-        }
-        if (label && count !== undefined && count !== null) {
-            label.textContent = formatCount(count);
-        }
-    }
-
-    
     async function hydratePostSaves() {
         if (!feedContainer) return;
         const uid = getMyUID();
         if (!uid) return;
-        const cards = feedContainer.querySelectorAll(".vieworaPostCard[data-post-id], .postCard[data-post-id], article[data-post-id]");
+        const cards = feedContainer.querySelectorAll(
+            ".vieworaPostCard[data-post-id], .postCard[data-post-id], article[data-post-id]"
+        );
         if (!cards.length) return;
+
         await Promise.all(
             Array.from(cards).map(async (card) => {
                 const postId = card.dataset.postId;
@@ -2785,26 +2735,27 @@
                     card.querySelector('[data-action="save"]') ||
                     card.querySelector(".saveAction") ||
                     card.querySelector(".save-btn");
-                if (!button) return;
                 try {
-                    const snap = await db.ref("savedPosts/" + uid + "/" + postId).once("value");
-                    const saved = snap.exists();
-                    const icon = button.querySelector("i");
-                    if (saved) {
-                        button.classList.add("saved");
-                        if (icon) icon.className = "fa-solid fa-bookmark";
-                        if (icon) icon.style.color = "#f5c518";
-                    } else {
-                        button.classList.remove("saved");
-                        if (icon) icon.className = "fa-regular fa-bookmark";
-                        if (icon) icon.style.color = "";
+                    const [a, b] = await Promise.all([
+                        db.ref("saved/" + uid + "/" + postId).once("value").catch(function () { return { exists: function () { return false; } }; }),
+                        db.ref("savedPosts/" + uid + "/" + postId).once("value").catch(function () { return { exists: function () { return false; } }; })
+                    ]);
+                    const saved = a.exists() || b.exists();
+                    card.dataset.saved = saved ? "1" : "0";
+                    if (button) {
+                        if (saved) button.classList.add("saved");
+                        else button.classList.remove("saved");
+                        const icon = button.querySelector("i");
+                        if (icon) {
+                            icon.className = saved ? "fa-solid fa-bookmark" : "fa-regular fa-bookmark";
+                            icon.style.color = saved ? "#f5c518" : "";
+                        }
                     }
-                } catch (e) {
-                    console.warn("hydrate save", postId, e);
-                }
+                } catch (_) {}
             })
         );
     }
+
 
     async function togglePostLike(card, postId, button) {
         const uid = getMyUID();
@@ -2818,23 +2769,15 @@
         if (!postId) return;
 
         const lockKey = postId + ":" + uid;
-        if (typeof postLikeInFlight !== "undefined" && postLikeInFlight.has(lockKey)) {
-            return;
-        }
+        if (typeof postLikeInFlight !== "undefined" && postLikeInFlight.has(lockKey)) return;
         if (button && button.dataset.liking === "1") return;
 
-        // Spam guard
         try {
             if (typeof trackPostLikeSpam === "function") {
                 const taps = trackPostLikeSpam(postId);
                 if (taps >= (POST_LIKE_SPAM_LIMIT || 6)) {
-                    if (typeof showPostLikeSpamWarning === "function") {
-                        showPostLikeSpamWarning();
-                    } else {
-                        alert(
-                            "Please do not spam likes. Rapid like / unlike is against Viewora Community Guidelines. Repeated abuse may lead to account suspension."
-                        );
-                    }
+                    if (typeof showPostLikeSpamWarning === "function") showPostLikeSpamWarning();
+                    else showToast("Please slow down on likes");
                     return;
                 }
             }
@@ -2847,216 +2790,175 @@
             button.style.pointerEvents = "none";
         }
 
-        // Resolve post owner (for notification + rules)
         let ownerId = "";
         try {
             if (card) {
                 ownerId =
                     card.dataset.ownerId ||
                     card.dataset.uid ||
-                    (card.querySelector("[data-user-id]") &&
-                        card.querySelector("[data-user-id]").getAttribute("data-user-id")) ||
+                    card.dataset.userId ||
                     "";
             }
         } catch (_) {}
 
-        // Instant optimistic UI
-        let optimisticLiked = false;
+        // Paths allowed by current rules: posts/$id/likedBy/$uid + likesCount
+        // Also mirror to postLikes/likes when rules allow
+        const likedByRef = db.ref("posts/" + postId + "/likedBy/" + uid);
+        const likeRefA = db.ref("postLikes/" + postId + "/" + uid);
+        const likeRefB = db.ref("likes/" + postId + "/" + uid);
+        const userLikeRef = db.ref("userLikes/" + uid + "/" + postId);
+
+        // Read current state (multi-path)
+        let wasLiked = false;
+        try {
+            const snaps = await Promise.all([
+                likedByRef.once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; }),
+                likeRefA.once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; }),
+                likeRefB.once("value").catch(function () { return { exists: function () { return false; }, val: function () { return null; } }; })
+            ]);
+            wasLiked =
+                snaps[0].exists() ||
+                snaps[1].exists() ||
+                snaps[2].val() === true ||
+                snaps[2].val() === 1 ||
+                (snaps[2].exists() && snaps[2].val() !== false && snaps[2].val() !== null);
+        } catch (_) {}
+
+        const willLike = !wasLiked;
+
+        // Optimistic UI
+        let optCount = 0;
         try {
             const icon = button && button.querySelector("i");
             const span = button && button.querySelector(".likeCountSpan");
-            const currentlyLiked = icon && icon.classList.contains("fa-solid");
-            optimisticLiked = !currentlyLiked;
-            let count =
-                Number(
-                    (card && card.dataset.likeCount) ||
-                        (span && span.textContent) ||
-                        0
-                ) || 0;
-            if (optimisticLiked) count += 1;
-            else count = Math.max(0, count - 1);
+            optCount =
+                Number((card && card.dataset.likeCount) || (span && span.textContent) || 0) || 0;
+            if (willLike) optCount += 1;
+            else optCount = Math.max(0, optCount - 1);
             if (icon) {
-                icon.className = optimisticLiked
-                    ? "fa-solid fa-heart"
-                    : "fa-regular fa-heart";
-                icon.style.color = optimisticLiked ? "#ff2d55" : "";
+                icon.className = willLike ? "fa-solid fa-heart" : "fa-regular fa-heart";
+                icon.style.color = willLike ? "#ff2d55" : "";
             }
-            if (span) span.textContent = count > 0 ? String(count) : "";
-            if (card) card.dataset.likeCount = String(count);
+            if (span) span.textContent = optCount > 0 ? String(optCount) : "";
+            if (card) {
+                card.dataset.likeCount = String(optCount);
+                card.dataset.liked = willLike ? "1" : "0";
+            }
+            if (button) button.classList.toggle("liked", willLike);
         } catch (_) {}
 
-        const likeRefA = db.ref("postLikes/" + postId + "/" + uid);
-        const likeRefB = db.ref("likes/" + postId + "/" + uid);
-        const likedByRef = db.ref("posts/" + postId + "/likedBy/" + uid);
-
         try {
-            const [a0, b0] = await Promise.all([
-                likeRefA.once("value"),
-                likeRefB.once("value")
-            ]);
-            const wasLiked =
-                a0.exists() ||
-                b0.val() === true ||
-                b0.val() === 1 ||
-                (b0.exists() && b0.val() !== false && b0.val() !== null);
-
-            // Prefer set/remove over transaction (rules-friendly + predictable)
-            if (wasLiked) {
-                await Promise.all([
-                    likeRefA.remove().catch(function () {}),
-                    likeRefB.remove().catch(function () {}),
-                    likedByRef.remove().catch(function () {})
-                ]);
-            } else {
-                const likePayload = {
+            if (willLike) {
+                const payload = {
                     uid: uid,
                     postId: postId,
                     createdAt: firebase.database.ServerValue.TIMESTAMP
                 };
+                // Primary — rules allow
+                await likedByRef.set(true);
+                // Mirrors (ignore permission errors)
                 await Promise.all([
-                    likeRefA.set(likePayload).catch(function (e) {
-                        // fallback boolean if object blocked
-                        return likeRefA.set(true);
-                    }),
+                    likeRefA.set(payload).catch(function () { return likeRefA.set(true); }),
                     likeRefB.set(true).catch(function () {}),
-                    likedByRef.set(true).catch(function () {})
+                    userLikeRef.set({
+                        postId: postId,
+                        likedAt: firebase.database.ServerValue.TIMESTAMP
+                    }).catch(function () {})
+                ]);
+            } else {
+                await likedByRef.remove();
+                await Promise.all([
+                    likeRefA.remove().catch(function () {}),
+                    likeRefB.remove().catch(function () {}),
+                    userLikeRef.remove().catch(function () {})
                 ]);
             }
 
-            const after = await likeRefA.once("value");
-            let isLiked = after.exists();
-            // if primary path denied, trust secondary
-            if (!isLiked) {
-                try {
-                    const b1 = await likeRefB.once("value");
-                    isLiked =
-                        b1.val() === true ||
-                        b1.val() === 1 ||
-                        (b1.exists() && b1.val() !== false && b1.val() !== null);
-                } catch (_) {}
-            }
-
-            // Count = unique keys in postLikes (source of truth)
+            // Recount from likedBy (source of truth under rules)
             let finalCount = 0;
             try {
-                const tree = await db.ref("postLikes/" + postId).once("value");
-                if (tree.exists()) {
-                    finalCount = Object.keys(tree.val() || {}).length;
-                }
+                const tree = await db.ref("posts/" + postId + "/likedBy").once("value");
+                if (tree.exists()) finalCount = Object.keys(tree.val() || {}).length;
             } catch (_) {}
             if (!finalCount) {
                 try {
-                    const tree2 = await db.ref("likes/" + postId).once("value");
-                    if (tree2.exists()) {
-                        const v = tree2.val() || {};
+                    const tree = await db.ref("postLikes/" + postId).once("value");
+                    if (tree.exists()) finalCount = Object.keys(tree.val() || {}).length;
+                } catch (_) {}
+            }
+            if (!finalCount) {
+                try {
+                    const tree = await db.ref("likes/" + postId).once("value");
+                    if (tree.exists()) {
+                        const v = tree.val() || {};
                         finalCount = Object.keys(v).filter(function (k) {
-                            const item = v[k];
-                            return (
-                                item === true ||
-                                item === 1 ||
-                                (item && typeof item === "object")
-                            );
+                            var item = v[k];
+                            return item === true || item === 1 || (item && typeof item === "object");
                         }).length;
                     }
                 } catch (_) {}
             }
+            // Fallback to optimistic if reads fail
+            if (!finalCount && willLike) finalCount = optCount;
 
-            // Update count fields that rules allow for any auth user
-            // Only write numeric count fields (posts/likes is a $likerId map — do not overwrite)
+            try { await db.ref("posts/" + postId + "/likesCount").set(finalCount); } catch (_) {}
+            try { await db.ref("posts/" + postId + "/likeCount").set(finalCount); } catch (_) {}
+
+            // UI final
             try {
-                await db.ref("posts/" + postId + "/likesCount").set(finalCount);
-            } catch (_) {}
-            try {
-                await db.ref("posts/" + postId + "/likeCount").set(finalCount);
-            } catch (_) {}
-
-            setPostLikedUI(button, isLiked, finalCount);
-            if (card) card.dataset.likeCount = String(finalCount);
-
-            // ---- LIKE NOTIFICATION (only when newly liked, never self) ----
-            if (isLiked && !wasLiked) {
-                try {
-                    if (!ownerId) {
-                        const pSnap = await db.ref("posts/" + postId).once("value");
-                        const pd = pSnap.val() || {};
-                        ownerId =
-                            pd.uid || pd.userId || pd.ownerId || pd.creatorId || "";
-                    }
-                    if (ownerId && String(ownerId) !== String(uid)) {
-                        // Fetch liker name for message
-                        let actorName = "Someone";
-                        try {
-                            const uSnap = await db
-                                .ref("users/" + uid)
-                                .once("value");
-                            const u = uSnap.val() || {};
-                            actorName =
-                                u.displayName ||
-                                u.username ||
-                                u.name ||
-                                "Someone";
-                        } catch (_) {}
-
-                        const notif = {
-                            type: "like",
-                            // fields that match database.rules.json write checks
-                            fromUid: uid,
-                            from: uid,
-                            senderId: uid,
-                            senderUID: uid,
-                            actorId: uid,
-                            recipientUID: ownerId,
-                            toUid: ownerId,
-                            postId: postId,
-                            targetId: postId,
-                            targetType: "post",
-                            message: "liked your post",
-                            text: actorName + " liked your post",
-                            createdAt: firebase.database.ServerValue.TIMESTAMP,
-                            timestamp: firebase.database.ServerValue.TIMESTAMP,
-                            read: false,
-                            seen: false
-                        };
-
-                        // notifications/{ownerId}/{pushId}
-                        await db
-                            .ref("notifications/" + ownerId)
-                            .push(notif)
-                            .catch(function () {});
-                        // mirror activity feed if used
-                        await db
-                            .ref("activity/" + ownerId)
-                            .push(
-                                Object.assign({}, notif, {
-                                    type: "post_like"
-                                })
-                            )
-                            .catch(function () {});
-                    }
-                } catch (notifErr) {
-                    console.warn("Like notification failed:", notifErr);
+                const icon = button && button.querySelector("i");
+                const span = button && button.querySelector(".likeCountSpan");
+                if (icon) {
+                    icon.className = willLike ? "fa-solid fa-heart" : "fa-regular fa-heart";
+                    icon.style.color = willLike ? "#ff2d55" : "";
                 }
+                if (span) span.textContent = finalCount > 0 ? String(finalCount) : "";
+                if (card) {
+                    card.dataset.likeCount = String(finalCount);
+                    card.dataset.liked = willLike ? "1" : "0";
+                }
+                if (button) button.classList.toggle("liked", willLike);
+            } catch (_) {}
+
+            // Notification (not to self)
+            if (willLike && ownerId && ownerId !== uid) {
+                try {
+                    var myName = "Someone";
+                    try {
+                        var me = firebase.auth().currentUser;
+                        myName = (me && (me.displayName || (me.email && me.email.split("@")[0]))) || "Someone";
+                    } catch (_) {}
+                    await db.ref("activity/" + ownerId).push({
+                        type: "like",
+                        kind: "post_like",
+                        postId: postId,
+                        fromUid: uid,
+                        senderUID: uid,
+                        fromUsername: myName,
+                        text: "liked your post",
+                        read: false,
+                        createdAt: firebase.database.ServerValue.TIMESTAMP
+                    });
+                } catch (_) {}
             }
         } catch (err) {
-            console.error("Like failed:", err);
-            // rollback optimistic UI on hard failure
+            console.warn("[VIEWORA] like failed", err);
+            // Revert optimistic
             try {
-                if (button) {
-                    const icon = button.querySelector("i");
-                    const span = button.querySelector(".likeCountSpan");
-                    if (icon) {
-                        icon.className = optimisticLiked
-                            ? "fa-regular fa-heart"
-                            : "fa-solid fa-heart";
-                        icon.style.color = optimisticLiked ? "" : "#ff2d55";
-                    }
+                const icon = button && button.querySelector("i");
+                const span = button && button.querySelector(".likeCountSpan");
+                if (icon) {
+                    icon.className = wasLiked ? "fa-solid fa-heart" : "fa-regular fa-heart";
+                    icon.style.color = wasLiked ? "#ff2d55" : "";
+                }
+                if (span) {
+                    var back = Math.max(0, optCount + (willLike ? -1 : 1));
+                    span.textContent = back > 0 ? String(back) : "";
                 }
             } catch (_) {}
-            showToast("Like failed");
+            showToast("Like failed — check connection");
         } finally {
-            if (typeof postLikeInFlight !== "undefined") {
-                postLikeInFlight.delete(lockKey);
-            }
+            if (typeof postLikeInFlight !== "undefined") postLikeInFlight.delete(lockKey);
             if (button) {
                 button.dataset.liking = "0";
                 button.disabled = false;
@@ -3076,39 +2978,67 @@
             } catch (_) { showToast("Login required to save"); }
             return;
         }
+        if (!postId) return;
 
-        const ref = db.ref("savedPosts/" + uid + "/" + postId);
-        const icon = button.querySelector("i");
+        // Rules allow: saved/$uid — also write savedPosts for newer code paths
+        const refSaved = db.ref("saved/" + uid + "/" + postId);
+        const refSavedPosts = db.ref("savedPosts/" + uid + "/" + postId);
+        const icon = button && button.querySelector("i");
+
+        if (button) {
+            button.disabled = true;
+            button.style.pointerEvents = "none";
+        }
 
         try {
-            const snap = await ref.once("value");
-            if (snap.exists()) {
-                await ref.remove();
-                if (icon) { icon.className = "fa-regular fa-bookmark"; icon.style.color = ""; }
-                button.classList.remove("saved");
+            const [s1, s2] = await Promise.all([
+                refSaved.once("value").catch(function () { return { exists: function () { return false; } }; }),
+                refSavedPosts.once("value").catch(function () { return { exists: function () { return false; } }; })
+            ]);
+            const isSaved = s1.exists() || s2.exists();
+
+            if (isSaved) {
+                await Promise.all([
+                    refSaved.remove().catch(function () {}),
+                    refSavedPosts.remove().catch(function () {})
+                ]);
+                if (icon) {
+                    icon.className = "fa-regular fa-bookmark";
+                    icon.style.color = "";
+                }
+                if (button) button.classList.remove("saved");
+                if (card) card.dataset.saved = "0";
                 showToast("Removed from saved");
             } else {
-                await ref.set({
+                const payload = {
                     postId: postId,
                     type: "post",
                     savedAt: firebase.database.ServerValue.TIMESTAMP,
                     createdAt: Date.now()
-                });
+                };
+                // Primary path matching rules
+                await refSaved.set(payload);
+                await refSavedPosts.set(payload).catch(function () {});
                 if (icon) {
                     icon.className = "fa-solid fa-bookmark";
                     icon.style.color = "#f5c518";
                 }
-                button.classList.add("saved");
-                showToast("Post saved");
+                if (button) button.classList.add("saved");
+                if (card) card.dataset.saved = "1";
+                showToast("Saved");
             }
         } catch (err) {
-            console.error("Save failed:", err);
+            console.warn("[VIEWORA] save failed", err);
             showToast("Save failed");
+        } finally {
+            if (button) {
+                button.disabled = false;
+                button.style.pointerEvents = "";
+            }
         }
     }
 
-    
-    /* VIEWORA_ADD_TO_STORY — Instagram-style reshare post → your story */
+
     async function vieworaAddPostToStory(postId) {
         const auth = firebase.auth();
         const user = auth.currentUser;

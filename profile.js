@@ -293,6 +293,35 @@ function safeNumber(value) {
     function followersRef(uid) {
         return db.ref("followers/" + uid);
     }
+
+    /** Write or remove A→B follow edge (following + followers). Never fails whole batch. */
+    async function writeFollowEdge(fromUid, toUid, on) {
+        if (!fromUid || !toUid || fromUid === toUid) return false;
+        const ops = [];
+        if (on) {
+            ops.push(db.ref("following/" + fromUid + "/" + toUid).set(true));
+            ops.push(db.ref("followers/" + toUid + "/" + fromUid).set(true));
+            ops.push(db.ref("users/" + fromUid + "/following/" + toUid).set(true).catch(function () {}));
+            ops.push(db.ref("users/" + toUid + "/followers/" + fromUid).set(true).catch(function () {}));
+        } else {
+            ops.push(db.ref("following/" + fromUid + "/" + toUid).remove());
+            ops.push(db.ref("followers/" + toUid + "/" + fromUid).remove());
+            ops.push(db.ref("users/" + fromUid + "/following/" + toUid).remove().catch(function () {}));
+            ops.push(db.ref("users/" + toUid + "/followers/" + fromUid).remove().catch(function () {}));
+        }
+        const results = await Promise.allSettled(ops);
+        // Success if primary following write ok
+        return results[0] && results[0].status === "fulfilled";
+    }
+
+    async function clearFollowRequest(toUid, fromUid) {
+        await Promise.allSettled([
+            db.ref("followRequests/" + toUid + "/" + fromUid).remove(),
+            db.ref("followRequests/" + fromUid + "/" + toUid).remove()
+        ]);
+    }
+
+
     function userRef(uid) {
         return db.ref("users/" + uid);
     }
@@ -1663,98 +1692,83 @@ function safeNumber(value) {
             isFollowing = false;
             followsMe = false;
             hasPendingRequest = false;
+            hasIncomingRequest = false;
             updateContentAccess();
             updateFollowButton();
+            try { updateIncomingRequestUI(); } catch (_) {}
             return;
         }
 
+        const me = currentUser.uid;
+        const them = profileUID;
+
+        isFollowing = false;
+        followsMe = false;
+        hasPendingRequest = false;
+        hasIncomingRequest = false;
+
         try {
-            const snapshot =
-                await followingRef(currentUser.uid)
-                    .child(profileUID)
-                    .once("value");
-
-            const value = snapshot.val();
-            isFollowing =
-                value === true ||
-                value === 1 ||
-                value === "true";
-
-            // They follow me? (for Follow back)
-            followsMe = false;
+            // I follow them?
             try {
-                const theySnap = await followersRef(currentUser.uid)
-                    .child(profileUID)
-                    .once("value");
-                const tv = theySnap.val();
-                followsMe =
-                    tv === true ||
-                    tv === 1 ||
-                    tv === "true" ||
-                    (tv && typeof tv === "object");
-            } catch (_) {
+                const snap = await followingRef(me).child(them).once("value");
+                const v = snap.val();
+                isFollowing = v === true || v === 1 || v === "true" || (v && typeof v === "object");
+            } catch (_) {}
+            if (!isFollowing) {
                 try {
-                    const alt = await db
-                        .ref("following/" + profileUID + "/" + currentUser.uid)
-                        .once("value");
-                    const av = alt.val();
-                    followsMe =
-                        av === true ||
-                        av === 1 ||
-                        av === "true" ||
-                        (av && typeof av === "object");
+                    const snap = await db.ref("users/" + me + "/following/" + them).once("value");
+                    const v = snap.val();
+                    isFollowing = v === true || v === 1 || v === "true" || (v && typeof v === "object");
                 } catch (_) {}
             }
 
-            // Outgoing: I requested to follow THEM (private)
-            hasPendingRequest = false;
+            // They follow me? (followers/me/them OR following/them/me)
+            try {
+                const snap = await followersRef(me).child(them).once("value");
+                const v = snap.val();
+                followsMe = v === true || v === 1 || v === "true" || (v && typeof v === "object");
+            } catch (_) {}
+            if (!followsMe) {
+                try {
+                    const snap = await db.ref("following/" + them + "/" + me).once("value");
+                    const v = snap.val();
+                    followsMe = v === true || v === 1 || v === "true" || (v && typeof v === "object");
+                } catch (_) {}
+            }
+
+            // Outgoing request: followRequests/them/me
             if (!isFollowing) {
                 try {
-                    const reqSnap = await db
-                        .ref(
-                            "followRequests/" +
-                            profileUID +
-                            "/" +
-                            currentUser.uid
-                        )
-                        .once("value");
-                    const rv = reqSnap.val();
+                    const snap = await db.ref("followRequests/" + them + "/" + me).once("value");
+                    const rv = snap.val();
                     hasPendingRequest =
                         rv === true ||
                         rv === 1 ||
-                        (rv && typeof rv === "object" && (rv.status === "pending" || !rv.status));
+                        (rv && typeof rv === "object" && (rv.status === "pending" || !rv.status || rv.status === "requested"));
                 } catch (_) {}
             }
 
-            // Incoming: THEY requested to follow ME
-            hasIncomingRequest = false;
-            try {
-                const inSnap = await db
-                    .ref(
-                        "followRequests/" +
-                        currentUser.uid +
-                        "/" +
-                        profileUID
-                    )
-                    .once("value");
-                const iv = inSnap.val();
-                hasIncomingRequest =
-                    iv === true ||
-                    iv === 1 ||
-                    (iv && typeof iv === "object" && (iv.status === "pending" || !iv.status));
-            } catch (_) {}
+            // Incoming request: followRequests/me/them
+            if (!followsMe) {
+                try {
+                    const snap = await db.ref("followRequests/" + me + "/" + them).once("value");
+                    const rv = snap.val();
+                    hasIncomingRequest =
+                        rv === true ||
+                        rv === 1 ||
+                        (rv && typeof rv === "object" && (rv.status === "pending" || !rv.status || rv.status === "requested"));
+                } catch (_) {}
+            }
 
-        } catch (error) {
-            console.warn("Follow state failed:", error);
-            isFollowing = false;
-            hasPendingRequest = false;
-            hasIncomingRequest = false;
+        } catch (e) {
+            console.warn("[VIEWORA] checkFollowState", e);
         }
 
         updateContentAccess();
         updateFollowButton();
-        updateIncomingRequestUI();
+        try { updateIncomingRequestUI(); } catch (_) {}
     }
+
 
     function updateContentAccess() {
         isPrivateProfile = !!(
@@ -1857,11 +1871,12 @@ function safeNumber(value) {
 
             button.classList.remove("secondaryBtn");
             button.classList.add("primaryBtn");
+            // Instagram order: Follow back > Request (private) > Follow
             var label = "Follow";
-            if (isPrivateProfile) {
-                label = "Request";
-            } else if (followsMe) {
+            if (followsMe) {
                 label = "Follow back";
+            } else if (isPrivateProfile) {
+                label = "Request";
             }
             button.innerHTML =
                 '<i class="fa-solid fa-user-plus"></i>' +
@@ -1913,22 +1928,39 @@ function safeNumber(value) {
     async function acceptIncomingFromProfile() {
         if (!currentUser?.uid || !profileUID || busyFollow) return;
         busyFollow = true;
+        updateFollowButton();
         try {
             const me = currentUser.uid;
             const fromUID = profileUID;
-            // requester (fromUID) follows me → they can see my private content
-            const updates = {};
-            updates["followers/" + me + "/" + fromUID] = true;
-            updates["following/" + fromUID + "/" + me] = true;
-            updates["users/" + me + "/followers/" + fromUID] = true;
-            updates["users/" + fromUID + "/following/" + me] = true;
-            updates["followRequests/" + me + "/" + fromUID] = null;
-            updates["followRequests/" + fromUID + "/" + me] = null;
-            await db.ref().update(updates);
+
+            // fromUID follows me (edge from → me). Rules allow when request exists.
+            const ok = await writeFollowEdge(fromUID, me, true);
+            await clearFollowRequest(me, fromUID);
+
+            if (!ok) {
+                // Retry primary paths individually
+                try { await db.ref("followers/" + me + "/" + fromUID).set(true); } catch (_) {}
+                try { await db.ref("following/" + fromUID + "/" + me).set(true); } catch (e) {
+                    console.warn("accept following write", e);
+                }
+            }
 
             try {
-                const n = db.ref("notifications/" + fromUID).push();
+                const n = db.ref("activity/" + fromUID).push();
                 await n.set({
+                    type: "follow_accepted",
+                    kind: "follow_accepted",
+                    senderUID: me,
+                    fromUid: me,
+                    message: "accepted your follow request",
+                    text: "accepted your follow request",
+                    createdAt: firebase.database.ServerValue.TIMESTAMP,
+                    read: false
+                });
+            } catch (_) {}
+            try {
+                const n2 = db.ref("notifications/" + fromUID).push();
+                await n2.set({
                     type: "follow_accepted",
                     senderUID: me,
                     message: "accepted your follow request",
@@ -1938,12 +1970,15 @@ function safeNumber(value) {
             } catch (_) {}
 
             hasIncomingRequest = false;
-            // Now they follow me — offer follow back
+            followsMe = true;
+            // I still may not follow them
+            isFollowing = false;
+            hasPendingRequest = false;
+
             const row = document.getElementById("incomingRequestRow");
             if (row) row.remove();
 
-            // Show Follow / Follow back button again
-            isFollowing = false; // I may not follow them yet
+            updateContentAccess();
             updateFollowButton();
             const followBtn = $("followBtn");
             if (followBtn) {
@@ -1958,8 +1993,10 @@ function safeNumber(value) {
         } catch (e) {
             console.error(e);
             showToast("Could not accept");
+            await checkFollowState();
         } finally {
             busyFollow = false;
+            updateFollowButton();
         }
     }
 
@@ -1967,9 +2004,7 @@ function safeNumber(value) {
         if (!currentUser?.uid || !profileUID || busyFollow) return;
         busyFollow = true;
         try {
-            await db.ref(
-                "followRequests/" + currentUser.uid + "/" + profileUID
-            ).remove();
+            await clearFollowRequest(currentUser.uid, profileUID);
             hasIncomingRequest = false;
             const row = document.getElementById("incomingRequestRow");
             if (row) row.remove();
@@ -1980,13 +2015,9 @@ function safeNumber(value) {
             showToast("Could not decline");
         } finally {
             busyFollow = false;
+            updateFollowButton();
         }
     }
-
-
-    /* =====================================================
-       FOLLOW / UNFOLLOW
-    ===================================================== */
 
     async function toggleFollow() {
 
@@ -2112,31 +2143,22 @@ function safeNumber(value) {
                     return;
                 }
 
-                // Public: direct follow
-                updates[
-                    "following/" + myUID + "/" + targetUID
-                ] = true;
-                updates[
-                    "followers/" + targetUID + "/" + myUID
-                ] = true;
+                // Public: direct follow (edge writes, not one multi-path)
+                const okFollow = await writeFollowEdge(myUID, targetUID, true);
+                if (!okFollow) throw new Error("follow_write_failed");
+                await clearFollowRequest(targetUID, myUID);
 
             } else {
                 // Unfollow
-                updates[
-                    "following/" + myUID + "/" + targetUID
-                ] = null;
-                updates[
-                    "followers/" + targetUID + "/" + myUID
-                ] = null;
-                updates[
-                    "followRequests/" + targetUID + "/" + myUID
-                ] = null;
+                await writeFollowEdge(myUID, targetUID, false);
+                await clearFollowRequest(targetUID, myUID);
             }
-
-            await db.ref().update(updates);
 
             isFollowing = nextState;
             hasPendingRequest = false;
+            if (nextState) {
+                // if they already follow me, still Following
+            }
 
             if (profileData) {
                 const currentFollowers = safeNumber(profileData.followers);
@@ -6521,11 +6543,8 @@ function safeNumber(value) {
     async function acceptFollowRequest(fromUID) {
         if (!isOwnProfile || !currentUser?.uid || !fromUID) return;
         const me = currentUser.uid;
-        const updates = {};
-        updates["followRequests/" + me + "/" + fromUID] = null;
-        updates["followers/" + me + "/" + fromUID] = true;
-        updates["following/" + fromUID + "/" + me] = true;
-        await db.ref().update(updates);
+        await writeFollowEdge(fromUID, me, true);
+        await clearFollowRequest(me, fromUID);
         try {
             const n = notificationsRef(fromUID).push();
             await n.set({

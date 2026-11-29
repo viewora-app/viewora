@@ -4213,3 +4213,26 @@ body.msg-selecting .messageRow.selected {
 .viewora-confirm-sheet .vcs-cancel { background: rgba(255,255,255,.08); color: #fff; }
 .viewora-confirm-sheet .vcs-ok { background: #7c3aed; color: #fff; }
 .viewora-confirm-sheet .vcs-ok.danger { background: #ef4444; }
+
+
+/* Smooth chat performance */
+#messagesList, .messagesList, .chatMessages {
+  will-change: scroll-position;
+  -webkit-overflow-scrolling: touch;
+  contain: content;
+}
+.messageBubble, .messageRow, .msgRow {
+  content-visibility: auto;
+  contain-intrinsic-size: 48px;
+}
+.emptyChatState { opacity: 0.9; }
+.chatLoadingBar {
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, #7c3aed, transparent);
+  animation: vieworaChatLoad 1s linear infinite;
+  z-index: 30; pointer-events: none;
+}
+@keyframes vieworaChatLoad {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
