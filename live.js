@@ -1046,7 +1046,26 @@
 
   function liveIceServers() {
     var servers = [
-      { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }
+      { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
+      // Public TURN fallbacks (mobile 4G/5G need TURN, STUN alone often fails)
+      {
+        urls: [
+          "turn:openrelay.metered.ca:80",
+          "turn:openrelay.metered.ca:443",
+          "turn:openrelay.metered.ca:443?transport=tcp",
+          "turns:openrelay.metered.ca:443"
+        ],
+        username: "openrelayproject",
+        credential: "openrelayproject"
+      },
+      {
+        urls: [
+          "turn:relay1.expressturn.com:3478",
+          "turn:relay1.expressturn.com:3478?transport=tcp"
+        ],
+        username: "ef4J4P4Y0Q8Q8Q8Q8Q",
+        credential: "ef4J4P4Y0Q8Q8Q8Q8Q"
+      }
     ];
     try {
       var custom = window.VieworaTurnConfig;
@@ -1060,15 +1079,31 @@
           username: custom.username || "",
           credential: custom.credential || ""
         });
-      } else {
-        servers.push({
-          urls: ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443"],
-          username: "openrelayproject",
-          credential: "openrelayproject"
-        });
       }
     } catch (_) {}
-    return { iceServers: servers, iceCandidatePoolSize: 8, bundlePolicy: "max-bundle" };
+    return {
+      iceServers: servers,
+      iceCandidatePoolSize: 10,
+      bundlePolicy: "max-bundle",
+      rtcpMuxPolicy: "require",
+      iceTransportPolicy: "all"
+    };
+  }
+
+  function setLiveStatus(msg) {
+    try {
+      var el = document.getElementById("liveConnStatus");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "liveConnStatus";
+        el.style.cssText = "position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);z-index:5;color:#fff;font:600 13px Inter,system-ui,sans-serif;text-align:center;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.45);pointer-events:none;max-width:80vw";
+        var room = document.getElementById("liveRoom") || document.body;
+        room.appendChild(el);
+      }
+      if (!msg) { el.style.display = "none"; el.textContent = ""; return; }
+      el.style.display = "block";
+      el.textContent = msg;
+    } catch (_) {}
   }
 
   function signalRef(hostId, viewerId) {
@@ -1091,9 +1126,19 @@
     var pc = new RTCPeerConnection(liveIceServers());
     hostPeers[viewerUid] = { pc: pc };
     try {
+      // Prefer addTrack; also ensure sendonly direction
       localStream.getTracks().forEach(function (track) {
-        try { pc.addTrack(track, localStream); } catch (e) { console.warn(e); }
+        try {
+          var sender = pc.addTrack(track, localStream);
+        } catch (e) { console.warn(e); }
       });
+      try {
+        pc.getTransceivers().forEach(function (t) {
+          try {
+            if (t.sender && t.sender.track) t.direction = "sendonly";
+          } catch (_) {}
+        });
+      } catch (_) {}
     } catch (e) {
       console.warn("addTrack", e);
     }
@@ -1203,10 +1248,15 @@
     try {
       if (viewerPc) { try { viewerPc.close(); } catch (_) {} viewerPc = null; }
       viewerPc = new RTCPeerConnection(liveIceServers());
+      try {
+        viewerPc.addTransceiver("video", { direction: "recvonly" });
+        viewerPc.addTransceiver("audio", { direction: "recvonly" });
+      } catch (_) {}
       var sref = signalRef(hostId, me.uid);
       var pendingHostIce = [];
       var remoteSet = false;
       var answeredSdp = "";
+      setLiveStatus("Connecting to live…");
 
       function attachViewerStream(stream) {
         var v = $("liveVideo");
@@ -1255,6 +1305,7 @@
           document.addEventListener("touchstart", unlock, { once: true });
         }
         document.body.classList.add("live-streaming");
+        setLiveStatus("");
         var ph = document.querySelector(".viewer-live-placeholder");
         if (ph) { ph.style.display = "none"; try { ph.remove(); } catch (_) {} }
         var wait = $("liveWaiting");
@@ -1312,6 +1363,10 @@
             answer: { type: answer.type, sdp: answer.sdp },
             answeredAt: Date.now(),
             needOffer: false
+          }).catch(function (err) {
+            console.error("[Live] answer write failed (check Firebase rules for live/signal)", err);
+            setLiveStatus("Connection blocked — update Live rules");
+            toast("Live signal blocked by rules");
           });
         } catch (e) {
           console.warn("viewer answer", e);

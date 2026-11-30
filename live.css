@@ -989,3 +989,24 @@ body:not(.is-host) #livePreview {
 .live-badge-top.t1 { background: rgba(251,191,36,.25); color: #fbbf24; }
 .live-badge-top.t2 { background: rgba(156,163,175,.25); color: #d1d5db; }
 .live-badge-top.t3 { background: rgba(180,83,9,.25); color: #fdba74; }
+
+
+/* CRITICAL: viewer video visible */
+#liveRoom { position: relative; background: #000; min-height: 100vh; }
+#liveVideo {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  background: #000 !important;
+  z-index: 2 !important;
+  opacity: 1 !important;
+  display: block !important;
+}
+body:not(.is-host) #livePreview,
+body:not(.live-host) #livePreview {
+  display: none !important;
+  visibility: hidden !important;
+}
+#liveConnStatus { z-index: 20; }
