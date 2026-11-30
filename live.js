@@ -184,6 +184,35 @@
     }
   }
 
+  function isBadLiveName(n) {
+    n = String(n || "").trim();
+    if (!n) return true;
+    var low = n.toLowerCase();
+    return low === "user" || low === "viewora user" || low === "viewer" || low === "host" || low === "unknown" || low === "unknown user";
+  }
+
+  async function resolveLiveName(uid, fallback) {
+    var name = fallback || "";
+    try {
+      if (uid) {
+        var u = await loadUser(uid);
+        name =
+          u.displayName ||
+          u.name ||
+          u.fullName ||
+          u.username ||
+          u.userName ||
+          u.handle ||
+          name;
+      }
+    } catch (_) {}
+    if (isBadLiveName(name) && me && uid === me.uid) {
+      name = me.displayName || (me.email && me.email.split("@")[0]) || name;
+    }
+    if (isBadLiveName(name)) name = "User";
+    return String(name).slice(0, 40);
+  }
+
   /* ---------- Media ---------- */
   async function getCam(facing) {
     // Soft constraints — avoid extreme aspectRatio (causes face zoom / crop)
@@ -647,17 +676,18 @@
     }
     await fillHostChrome(uid);
 
-    // register viewer
-    const vRef = db.ref("live/" + uid + "/viewers/" + me.uid);
-    await vRef.set({
-      uid: me.uid,
-      joinedAt: firebase.database.ServerValue.TIMESTAMP
-    });
-    vRef.onDisconnect().remove();
-
     attachLiveListeners(uid);
-    $("liveWaiting")?.classList.add("hidden");
-    try { await viewerJoinWebrtc(uid); } catch (e) { console.warn("viewer webrtc", e); }
+    // WebRTC registers viewer + connects (order-safe)
+    try {
+      await viewerJoinWebrtc(uid);
+    } catch (e) {
+      console.warn("viewer webrtc", e);
+      toast("Video connecting…");
+    }
+    // Keep waiting UI until ontrack hides it
+    setTimeout(function () {
+      try { $("liveWaiting")?.classList.add("hidden"); } catch (_) {}
+    }, 8000);
   }
 
   
@@ -802,9 +832,14 @@
       try { commentsRef.off(); } catch (_) {}
     }
     commentsRef = db.ref("live/" + uid + "/comments").limitToLast(40);
-    commentsRef.on("child_added", (snap) => {
+    commentsRef.on("child_added", async (snap) => {
       const c = snap.val() || {};
-      addComment(c.name || "User", c.text || "", snap.key);
+      var nm = c.name || c.displayName || c.username || "";
+      if (isBadLiveName(nm) && c.uid) {
+        try { nm = await resolveLiveName(c.uid, nm); } catch (_) {}
+      }
+      if (isBadLiveName(nm)) nm = "User";
+      addComment(nm, c.text || "", snap.key);
     });
     attachReactions(uid);
   }
@@ -827,14 +862,16 @@
       try { input.setAttribute("value", ""); } catch (_) {}
     }
     try {
-      var name = me.displayName || me.email || "User";
+            var name = await resolveLiveName(me.uid, me.displayName || "");
+      var photo = "";
       try {
         const u = await loadUser(me.uid);
-        if (u) name = u.displayName || u.name || u.username || name;
+        photo = (u && (u.profilePhoto || u.photoURL || u.avatar)) || me.photoURL || "";
       } catch (_) {}
       await db.ref("live/" + hid + "/comments").push({
         uid: me.uid,
         name: name,
+        photo: photo,
         text: text,
         at: Date.now(),
         photo: me.photoURL || ""
@@ -1040,18 +1077,27 @@
 
   async function hostCreatePeerForViewer(viewerUid) {
     if (!isHost || !localStream || !viewerUid || viewerUid === me.uid) return;
-    if (hostPeers[viewerUid]) return;
     if (Object.keys(hostPeers).length >= MAX_LIVE_VIEWER_PEERS) {
       console.warn("[Live] max viewer peers reached");
       return;
     }
-    var sref = signalRef(hostUid || me.uid, viewerUid);
-    try { await sref.remove(); } catch (_) {}
+    // Close previous PC for this viewer (re-offer)
+    if (hostPeers[viewerUid] && hostPeers[viewerUid].pc) {
+      try { hostPeers[viewerUid].pc.close(); } catch (_) {}
+      delete hostPeers[viewerUid];
+    }
+    var hid = hostUid || me.uid;
+    var sref = signalRef(hid, viewerUid);
     var pc = new RTCPeerConnection(liveIceServers());
     hostPeers[viewerUid] = { pc: pc };
-    localStream.getTracks().forEach(function (track) {
-      try { pc.addTrack(track, localStream); } catch (e) { console.warn(e); }
-    });
+    try {
+      localStream.getTracks().forEach(function (track) {
+        try { pc.addTrack(track, localStream); } catch (e) { console.warn(e); }
+      });
+    } catch (e) {
+      console.warn("addTrack", e);
+    }
+
     pc.onicecandidate = function (ev) {
       if (ev.candidate) {
         sref.child("hostCandidates").push(ev.candidate.toJSON()).catch(function () {});
@@ -1059,29 +1105,52 @@
     };
     pc.onconnectionstatechange = function () {
       var st = pc.connectionState;
-      if (st === "failed" || st === "closed" || st === "disconnected") {
+      if (st === "failed" || st === "closed") {
         try { pc.close(); } catch (_) {}
         delete hostPeers[viewerUid];
+      } else if (st === "disconnected") {
+        // soft — ICE may recover
+        setTimeout(function () {
+          if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
+            try { pc.close(); } catch (_) {}
+            delete hostPeers[viewerUid];
+            // re-offer if viewer still present
+            db.ref("live/" + hid + "/viewers/" + viewerUid).once("value").then(function (s) {
+              if (s.exists()) hostCreatePeerForViewer(viewerUid);
+            }).catch(function () {});
+          }
+        }, 2500);
       }
     };
+
     try {
-      var offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+      var offer = await pc.createOffer({
+        offerToReceiveAudio: false,
+        offerToReceiveVideo: false
+      });
       await pc.setLocalDescription(offer);
+      // Write offer WITHOUT wiping answer listeners path partially — update offer + clear old answer
       await sref.update({
         offer: { type: offer.type, sdp: offer.sdp },
+        answer: null,
         hostUid: me.uid,
         at: Date.now()
       });
-      // listen answer once
+      try { await sref.child("hostCandidates").remove(); } catch (_) {}
+      try { await sref.child("viewerCandidates").remove(); } catch (_) {}
+
+      sref.child("answer").off();
       sref.child("answer").on("value", async function (snap) {
         var ans = snap.val();
         if (!ans || !ans.sdp) return;
         try {
+          if (pc.signalingState === "closed") return;
           if (!pc.currentRemoteDescription) {
             await pc.setRemoteDescription(new RTCSessionDescription(ans));
           }
         } catch (e) { console.warn("setRemote answer", e); }
       });
+      sref.child("viewerCandidates").off();
       sref.child("viewerCandidates").on("child_added", async function (snap) {
         var c = snap.val();
         if (!c) return;
@@ -1095,7 +1164,7 @@
   }
 
   function hostWatchViewersForWebrtc(uid) {
-    // Existing viewers already in room
+    // Existing viewers
     db.ref("live/" + uid + "/viewers").once("value", function (snap) {
       if (!snap.exists()) return;
       snap.forEach(function (ch) {
@@ -1105,7 +1174,18 @@
     });
     db.ref("live/" + uid + "/viewers").on("child_added", function (snap) {
       var vid = snap.key;
-      if (vid && vid !== me.uid) hostCreatePeerForViewer(vid);
+      if (vid && vid !== me.uid) {
+        // slight delay so viewer can attach offer listeners first
+        setTimeout(function () { hostCreatePeerForViewer(vid); }, 400);
+      }
+    });
+    // Viewer requests fresh offer
+    db.ref("live/" + uid + "/signal").on("child_changed", function (snap) {
+      var vid = snap.key;
+      var val = snap.val() || {};
+      if (val && val.needOffer === true && vid && vid !== me.uid) {
+        hostCreatePeerForViewer(vid);
+      }
     });
     db.ref("live/" + uid + "/viewers").on("child_removed", function (snap) {
       var vid = snap.key;
@@ -1121,43 +1201,65 @@
   async function viewerJoinWebrtc(hostId) {
     if (!me || !hostId) return;
     try {
-      // Clear old signal so host creates fresh offer
-      try { await signalRef(hostId, me.uid).remove(); } catch (_) {}
       if (viewerPc) { try { viewerPc.close(); } catch (_) {} viewerPc = null; }
       viewerPc = new RTCPeerConnection(liveIceServers());
       var sref = signalRef(hostId, me.uid);
       var pendingHostIce = [];
       var remoteSet = false;
+      var answeredSdp = "";
 
       function attachViewerStream(stream) {
         var v = $("liveVideo");
         if (!v || !stream) return;
+        // Prefer liveVideo; hide host-only preview if any
+        try {
+          var prev = $("livePreview");
+          if (prev) { prev.classList.add("hidden"); prev.style.display = "none"; }
+        } catch (_) {}
+        v.classList.remove("hidden");
+        v.style.display = "block";
+        v.style.opacity = "1";
+        v.style.background = "#000";
         v.srcObject = stream;
-        v.muted = false;
+        v.muted = true; // start muted for autoplay policy
         v.volume = 1;
         v.playsInline = true;
         v.setAttribute("playsinline", "true");
         v.setAttribute("webkit-playsinline", "true");
         v.style.objectFit = "contain";
         v.style.transform = "none";
-        v.style.display = "block";
-        v.style.zIndex = "2";
+        v.style.zIndex = "3";
         var tryPlay = function () {
           var p = v.play();
-          if (p && p.catch) p.catch(function () {
-            // autoplay blocked — mute then play, then unmute
-            v.muted = true;
-            v.play().then(function () {
-              setTimeout(function () { try { v.muted = false; } catch (_) {} }, 400);
-            }).catch(function () {});
-          });
+          if (p && p.catch) {
+            p.catch(function () {
+              v.muted = true;
+              v.play().then(function () {
+                setTimeout(function () {
+                  try { v.muted = false; } catch (_) {}
+                }, 300);
+              }).catch(function () {});
+            });
+          } else {
+            setTimeout(function () { try { v.muted = false; } catch (_) {} }, 500);
+          }
         };
         tryPlay();
+        // unmute on first tap
+        if (!v.__unmuteBound) {
+          v.__unmuteBound = true;
+          var unlock = function () {
+            try { v.muted = false; v.play().catch(function () {}); } catch (_) {}
+          };
+          document.addEventListener("click", unlock, { once: true });
+          document.addEventListener("touchstart", unlock, { once: true });
+        }
         document.body.classList.add("live-streaming");
         var ph = document.querySelector(".viewer-live-placeholder");
-        if (ph) { ph.style.display = "none"; ph.remove(); }
+        if (ph) { ph.style.display = "none"; try { ph.remove(); } catch (_) {} }
         var wait = $("liveWaiting");
         if (wait) wait.classList.add("hidden");
+        toast("Live connected");
       }
 
       viewerPc.ontrack = function (ev) {
@@ -1176,7 +1278,7 @@
           toast("Reconnecting…");
           setTimeout(function () {
             try { viewerJoinWebrtc(hostId); } catch (_) {}
-          }, 1500);
+          }, 1800);
         }
       };
 
@@ -1186,13 +1288,18 @@
         }
       };
 
-      // wait for host offer
+      // Listen for offer BEFORE requesting one (fixes black screen race)
+      sref.child("offer").off();
       sref.child("offer").on("value", async function (snap) {
         var off = snap.val();
         if (!off || !off.sdp || !viewerPc) return;
         try {
-          if (viewerPc.currentRemoteDescription && viewerPc.currentRemoteDescription.sdp === off.sdp) return;
+          if (answeredSdp === off.sdp) return;
           if (viewerPc.signalingState === "closed") return;
+          // renegotiate if needed
+          if (viewerPc.signalingState !== "stable" && viewerPc.currentRemoteDescription) {
+            // ignore mid-flight
+          }
           await viewerPc.setRemoteDescription(new RTCSessionDescription(off));
           remoteSet = true;
           while (pendingHostIce.length) {
@@ -1200,32 +1307,58 @@
           }
           var answer = await viewerPc.createAnswer();
           await viewerPc.setLocalDescription(answer);
+          answeredSdp = off.sdp;
           await sref.update({
             answer: { type: answer.type, sdp: answer.sdp },
-            answeredAt: Date.now()
+            answeredAt: Date.now(),
+            needOffer: false
           });
         } catch (e) {
           console.warn("viewer answer", e);
         }
       });
+
+      sref.child("hostCandidates").off();
       sref.child("hostCandidates").on("child_added", async function (snap) {
         var c = snap.val();
         if (!c || !viewerPc) return;
         if (!remoteSet) { pendingHostIce.push(c); return; }
         try { await viewerPc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {}
       });
-      // ensure viewer entry exists (triggers host peer)
+
+      // Register viewer + request offer (host creates peer)
+      var vName = await resolveLiveName(me.uid, me.displayName || "");
       await db.ref("live/" + hostId + "/viewers/" + me.uid).set({
         uid: me.uid,
-        name: me.displayName || "Viewer",
+        name: vName,
         photo: me.photoURL || "",
         at: Date.now()
       });
       try {
         db.ref("live/" + hostId + "/viewers/" + me.uid).onDisconnect().remove();
       } catch (_) {}
+
+      // Ask host for offer without wiping path
+      await sref.update({
+        needOffer: true,
+        viewerUid: me.uid,
+        at: Date.now()
+      });
+
+      // Timeout retry if no track in 6s
+      setTimeout(function () {
+        try {
+          var v = $("liveVideo");
+          var has = v && v.srcObject && v.srcObject.getVideoTracks && v.srcObject.getVideoTracks().length;
+          if (!has) {
+            sref.update({ needOffer: true, retry: Date.now() }).catch(function () {});
+            toast("Still connecting…");
+          }
+        } catch (_) {}
+      }, 6000);
     } catch (e) {
       console.error("[Live] viewer webrtc", e);
+      toast("Could not connect to live video");
     }
   }
 

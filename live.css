@@ -953,3 +953,39 @@ body.live-streaming #liveVideo {
 .live-comment {
   pointer-events: none;
 }
+
+
+/* Live viewer video must paint */
+#liveVideo {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  background: #000 !important;
+  z-index: 2 !important;
+}
+body:not(.is-host) #livePreview {
+  display: none !important;
+}
+.viewer-live-placeholder {
+  z-index: 1;
+}
+.live-comment b {
+  color: #e9d5ff;
+  font-weight: 700;
+}
+.live-comment.is-host b { color: #fde68a; }
+.live-badge-host, .live-badge-top {
+  display: inline-block;
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  margin-right: 4px;
+  background: rgba(255,255,255,.12);
+}
+.live-badge-host { background: rgba(250,204,21,.2); color: #fde68a; }
+.live-badge-top.t1 { background: rgba(251,191,36,.25); color: #fbbf24; }
+.live-badge-top.t2 { background: rgba(156,163,175,.25); color: #d1d5db; }
+.live-badge-top.t3 { background: rgba(180,83,9,.25); color: #fdba74; }
