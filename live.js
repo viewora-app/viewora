@@ -543,35 +543,45 @@
   }
 
   const seenCommentKeys = {};
-  function addComment(name, text, key) {
+  function liveTickHtml(u) {
+    if (!u) return "";
+    var red = u.redTick === true || u.redTickForce === true || u.vip === true || u.elite === true || String(u.tickType || "").toLowerCase() === "red";
+    var white = u.whiteTick === true || u.whiteTickForce === true || String(u.tickType || "").toLowerCase() === "white";
+    var blue = u.blueTick === true || u.verified === true || u.isVerified === true;
+    if (red) return '<i class="fa-solid fa-certificate live-tick live-tick-red" title="VIP"></i>';
+    if (white) return '<i class="fa-solid fa-circle-check live-tick live-tick-white" title="Verified"></i>';
+    if (blue) return '<i class="fa-solid fa-circle-check live-tick live-tick-blue" title="Verified"></i>';
+    return "";
+  }
+
+  function addComment(name, text, key, meta) {
     const box = $("liveComments");
     if (!box) return;
+    meta = meta || {};
     if (key) {
       if (seenCommentKeys[key]) return;
       seenCommentKeys[key] = true;
     }
-    // also de-dupe identical rapid text from same user (3x spam)
     const sig = String(name) + "|" + String(text);
     const now = Date.now();
-    if (addComment._lastSig === sig && now - (addComment._lastAt || 0) < 1500) {
+    // Allow host + different users; only block exact duplicate spam from same render
+    if (addComment._lastSig === sig && now - (addComment._lastAt || 0) < 800) {
       return;
     }
     addComment._lastSig = sig;
     addComment._lastAt = now;
 
-    // Track comment counts for top-fan badges
     if (!window.__liveCommentCounts) window.__liveCommentCounts = {};
     var counts = window.__liveCommentCounts;
-    var nkey = String(name || "User");
+    var nkey = String(meta.uid || name || "User");
     counts[nkey] = (counts[nkey] || 0) + 1;
-
-    // Rank top 3 (excluding host display name if needed)
     var ranked = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 3);
-    var rank = ranked.indexOf(nkey); // 0,1,2 or -1
+    var rank = ranked.indexOf(nkey);
 
     var isHostComment = false;
     try {
-      if (isHost && me && (name === (me.displayName || me.name))) isHostComment = true;
+      if (meta.uid && hostUid && meta.uid === hostUid) isHostComment = true;
+      if (meta.uid && me && isHost && meta.uid === me.uid) isHostComment = true;
       if (window.__liveHostName && name === window.__liveHostName) isHostComment = true;
     } catch (_) {}
 
@@ -583,14 +593,19 @@
     else if (rank === 0) badge = '<i class="live-badge-top t1">Top 1</i>';
     else if (rank === 1) badge = '<i class="live-badge-top t2">Top 2</i>';
     else if (rank === 2) badge = '<i class="live-badge-top t3">Top 3</i>';
+    var tick = liveTickHtml(meta);
     el.innerHTML =
-      badge + "<b>" + escapeHtml(name) + "</b> <span>" + escapeHtml(text) + "</span>";
+      badge +
+      "<b>" + escapeHtml(name || "User") + "</b>" +
+      tick +
+      " <span>" + escapeHtml(text) + "</span>";
     box.appendChild(el);
-    while (box.children.length > 50) {
+    while (box.children.length > 60) {
       box.removeChild(box.firstChild);
     }
     box.scrollTop = box.scrollHeight;
   }
+
 
   /* ---------- Host flow ---------- */
   async function prepareSetup() {
@@ -693,38 +708,67 @@
   
   /* ---------- Reactions + stickers ---------- */
   function spawnFloatEmoji(emoji) {
-    const layer = $("liveFloatLayer");
-    if (!layer) return;
+    var layer = $("liveFloatLayer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "liveFloatLayer";
+      layer.className = "live-float-layer";
+      var room = $("liveRoom") || document.body;
+      room.appendChild(layer);
+    }
     const el = document.createElement("span");
     el.className = "live-float-emoji";
-    el.textContent = emoji;
-    el.style.left = Math.floor(Math.random() * 40) + "px";
+    el.textContent = emoji || "❤️";
+    el.style.left = (12 + Math.floor(Math.random() * 70)) + "%";
+    el.style.bottom = "90px";
     layer.appendChild(el);
+    requestAnimationFrame(function () {
+      el.classList.add("go");
+    });
     setTimeout(function () {
       try { el.remove(); } catch (_) {}
-    }, 2500);
+    }, 2800);
   }
 
   async function sendLiveReaction(emoji, kind) {
-    if (!hostUid || !me || !emoji) return;
+    if (!me || !emoji) return;
+    var hid = hostUid || hostUidParam || (isHost && me ? me.uid : "");
+    if (!hid) {
+      toast("Live not ready");
+      return;
+    }
+    // Always show locally first
     spawnFloatEmoji(emoji);
     try {
-      var hid = hostUid || hostUidParam || (isHost && me ? me.uid : "");
-      if (!hid) return;
       await db.ref("live/" + hid + "/reactions").push({
         uid: me.uid,
         emoji: emoji,
         kind: kind || "reaction",
         at: Date.now()
       });
-    } catch (_) {}
+    } catch (e) {
+      console.warn("[LIVE] reaction", e);
+      toast("Reaction failed");
+    }
   }
 
   function bindReactionsUI() {
+    var bar = $("liveReactions") || document.querySelector(".live-reactions");
+    if (bar && !bar.__rxBound) {
+      bar.__rxBound = true;
+      bar.addEventListener("click", function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest(".live-rx[data-rx]") : null;
+        if (!btn) return;
+        e.preventDefault();
+        var em = btn.getAttribute("data-rx");
+        if (em) sendLiveReaction(em, "reaction");
+      });
+    }
     document.querySelectorAll(".live-rx[data-rx]").forEach(function (btn) {
       if (btn.dataset.rxBound) return;
       btn.dataset.rxBound = "1";
-      btn.addEventListener("click", function () {
+      btn.addEventListener("click", function (e) {
+        e.preventDefault();
         sendLiveReaction(btn.getAttribute("data-rx"), "reaction");
       });
     });
@@ -751,10 +795,12 @@
     reactionsRef = db.ref("live/" + uid + "/reactions").limitToLast(30);
     reactionsRef.on("child_added", function (snap) {
       const d = snap.val() || {};
-      if (d.uid && me && d.uid === me.uid && Date.now() - Number(d.at || 0) < 2000) {
-        return; // already floated locally
+      if (!d.emoji) return;
+      // skip own very recent (already floated)
+      if (d.uid && me && d.uid === me.uid && Date.now() - Number(d.at || 0) < 2500) {
+        return;
       }
-      if (d.emoji) spawnFloatEmoji(d.emoji);
+      spawnFloatEmoji(d.emoji);
     });
   }
 
@@ -835,11 +881,35 @@
     commentsRef.on("child_added", async (snap) => {
       const c = snap.val() || {};
       var nm = c.name || c.displayName || c.username || "";
-      if (isBadLiveName(nm) && c.uid) {
-        try { nm = await resolveLiveName(c.uid, nm); } catch (_) {}
+      var meta = {
+        uid: c.uid || "",
+        blueTick: !!c.blueTick,
+        redTick: !!c.redTick,
+        whiteTick: !!c.whiteTick,
+        verified: !!c.verified,
+        vip: !!c.vip,
+        elite: !!c.elite,
+        tickType: c.tickType || ""
+      };
+      if (c.uid) {
+        try {
+          var u = await loadUser(c.uid);
+          if (u) {
+            if (isBadLiveName(nm)) {
+              nm = u.displayName || u.name || u.username || nm;
+            }
+            meta.blueTick = meta.blueTick || !!u.blueTick || !!u.verified || !!u.isVerified;
+            meta.redTick = meta.redTick || !!u.redTick || !!u.vip || !!u.elite;
+            meta.whiteTick = meta.whiteTick || !!u.whiteTick;
+            meta.vip = meta.vip || !!u.vip;
+            meta.elite = meta.elite || !!u.elite;
+            meta.tickType = meta.tickType || u.tickType || "";
+            meta.verified = meta.verified || !!u.verified || !!u.isVerified;
+          }
+        } catch (_) {}
       }
       if (isBadLiveName(nm)) nm = "User";
-      addComment(nm, c.text || "", snap.key);
+      addComment(nm, c.text || "", snap.key, meta);
     });
     attachReactions(uid);
   }
@@ -856,35 +926,50 @@
     }
     if (sendingComment) return;
     sendingComment = true;
-    // Clear FIRST so mobile keyboards don't keep the word
     if (input) {
       input.value = "";
       try { input.setAttribute("value", ""); } catch (_) {}
     }
     try {
-            var name = await resolveLiveName(me.uid, me.displayName || "");
+      var name = await resolveLiveName(me.uid, me.displayName || "");
       var photo = "";
+      var tickMeta = {};
       try {
         const u = await loadUser(me.uid);
-        photo = (u && (u.profilePhoto || u.photoURL || u.avatar)) || me.photoURL || "";
+        if (u) {
+          photo = u.profilePhoto || u.photoURL || u.avatar || me.photoURL || "";
+          tickMeta = {
+            blueTick: !!(u.blueTick || u.verified || u.isVerified),
+            redTick: !!(u.redTick || u.vip || u.elite),
+            whiteTick: !!u.whiteTick,
+            verified: !!(u.verified || u.isVerified),
+            vip: !!u.vip,
+            elite: !!u.elite,
+            tickType: u.tickType || ""
+          };
+        }
       } catch (_) {}
-      await db.ref("live/" + hid + "/comments").push({
+      var payload = Object.assign({
         uid: me.uid,
         name: name,
-        photo: photo,
         text: text,
-        at: Date.now(),
-        photo: me.photoURL || ""
-      });
-      // local echo if listener slow
-      try { addComment(name, text, "local-" + Date.now()); } catch (_) {}
+        photo: photo,
+        at: Date.now()
+      }, tickMeta);
+      await db.ref("live/" + hid + "/comments").push(payload);
+      // local echo with ticks (listener may skip self briefly)
+      try {
+        addComment(name, text, "local-" + Date.now(), Object.assign({ uid: me.uid }, tickMeta));
+      } catch (_) {}
       if (input) {
         input.value = "";
-        setTimeout(function () { try { input.value = ""; } catch (_) {} }, 50);
+        setTimeout(function () {
+          try { input.focus(); } catch (_) {}
+        }, 50);
       }
     } catch (e) {
       console.error("[LIVE] comment", e);
-      toast("Comment failed — check connection");
+      toast("Comment failed");
       if (input) input.value = text;
     } finally {
       sendingComment = false;
@@ -1446,41 +1531,80 @@
       toast(micMuted ? "Mic muted" : "Mic on");
     });
     $("liveFlipBtn")?.addEventListener("click", async function () {
-      if (!localStream || !isHost) return;
+      if (!localStream || !isHost) {
+        toast("Only host can flip camera");
+        return;
+      }
+      var btn = $("liveFlipBtn");
+      if (btn) btn.disabled = true;
       try {
         var old = localStream.getVideoTracks()[0];
-        if (!old) return;
+        if (!old) {
+          toast("No camera");
+          return;
+        }
         usingFront = !usingFront;
         var facing = usingFront ? "user" : "environment";
-        var devices = await navigator.mediaDevices.enumerateDevices();
-        var cams = devices.filter(function (d) { return d.kind === "videoinput"; });
-        var constraints = { audio: false, video: { facingMode: { ideal: facing } } };
-        if (cams.length >= 2) {
-          var curId = old.getSettings ? (old.getSettings().deviceId || "") : "";
+        var nt = null;
+        // Try facingMode first (mobile)
+        try {
+          var ns = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { ideal: facing },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
+          });
+          nt = ns.getVideoTracks()[0];
+          // stop extra tracks from temp stream later
+          ns.getTracks().forEach(function (tr) {
+            if (nt && tr.id !== nt.id) try { tr.stop(); } catch (_) {}
+          });
+        } catch (e1) {
+          // Fallback: cycle deviceId
+          var devices = await navigator.mediaDevices.enumerateDevices();
+          var cams = devices.filter(function (d) { return d.kind === "videoinput"; });
+          if (cams.length < 2) throw e1 || new Error("Only one camera");
+          var curId = "";
+          try { curId = old.getSettings().deviceId || ""; } catch (_) {}
           var idx = cams.findIndex(function (d) { return d.deviceId === curId; });
           if (idx < 0) idx = 0;
           var next = cams[(idx + 1) % cams.length];
-          constraints.video = { deviceId: { exact: next.deviceId } };
+          var ns2 = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { deviceId: { exact: next.deviceId } }
+          });
+          nt = ns2.getVideoTracks()[0];
+          ns2.getTracks().forEach(function (tr) {
+            if (nt && tr.id !== nt.id) try { tr.stop(); } catch (_) {}
+          });
           var lab = String(next.label || "").toLowerCase();
           usingFront = !(/back|rear|environment/.test(lab));
         }
-        var ns = await navigator.mediaDevices.getUserMedia(constraints);
-        var nt = ns.getVideoTracks()[0];
-        if (!nt) return;
-        // replace on all host peers
+        if (!nt) {
+          toast("Could not switch camera");
+          usingFront = !usingFront;
+          return;
+        }
+        // Replace on all peer connections
         Object.keys(hostPeers).forEach(function (id) {
-          var pc = hostPeers[id].pc;
-          var sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === "video"; });
-          if (sender) sender.replaceTrack(nt).catch(function () {});
+          try {
+            var pc = hostPeers[id].pc;
+            if (!pc) return;
+            var sender = pc.getSenders().find(function (s) {
+              return s.track && s.track.kind === "video";
+            });
+            if (sender) sender.replaceTrack(nt).catch(function () {});
+          } catch (_) {}
         });
-        try { localStream.removeTrack(old); old.stop(); } catch (_) {}
+        try { localStream.removeTrack(old); } catch (_) {}
+        try { old.stop(); } catch (_) {}
         localStream.addTrack(nt);
-        ns.getTracks().forEach(function (tr) {
-          if (tr.id !== nt.id) try { tr.stop(); } catch (_) {}
-        });
         var prev = $("livePreview") || $("liveVideo");
-        if (prev && isHost) {
+        if (prev) {
           prev.srcObject = localStream;
+          bindPreviewVideo(prev, localStream, { mirror: !!usingFront });
           prev.play().catch(function () {});
         }
         toast(usingFront ? "Front camera" : "Back camera");
@@ -1488,8 +1612,11 @@
         console.warn("flip", e);
         usingFront = !usingFront;
         toast("Could not flip camera");
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
+
     $("liveShareBtn")?.addEventListener("click", async function () {
       var url = location.origin + location.pathname + "?uid=" + encodeURIComponent(hostUid || me.uid);
       try {
