@@ -5568,12 +5568,19 @@ async function vieworaMaybeMarkRequest(peerUid, chatId) {
     ====================================================== */
 
     function openProfile() {
-
-        renderHeader();
-
-        profileModal?.classList.remove(
-            "hidden"
-        );
+        var uid = (state.otherUser && state.otherUser.uid) || targetUid || "";
+        if (!uid) {
+            // fallback: still show modal if no uid
+            try { renderHeader(); } catch (_) {}
+            profileModal && profileModal.classList.remove("hidden");
+            return;
+        }
+        try {
+            window.location.href = "profile.html?uid=" + encodeURIComponent(uid);
+        } catch (e) {
+            try { renderHeader(); } catch (_) {}
+            profileModal && profileModal.classList.remove("hidden");
+        }
     }
 
 

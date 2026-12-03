@@ -2,7 +2,7 @@
   "name": "Viewora",
   "short_name": "Viewora",
   "description": "Create, Watch, Share & Connect — social video for long videos, shorts, stories and posts.",
-  "start_url": "./splash.html",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",

@@ -5674,7 +5674,8 @@
   function hideAllLoaders() {
     try {
       document.body.classList.add("feed-ready");
-      document.querySelectorAll("#pageLoader, .pageLoader, .premiumLoading, #bootLoader, #loadingOverlay").forEach(function (el) {
+      try { if (window.__vieworaHideSplash) window.__vieworaHideSplash(); } catch (_) {}
+        document.querySelectorAll("#vieworaSplash, #pageLoader, .pageLoader, .premiumLoading, #bootLoader, #loadingOverlay").forEach(function (el) {
         el.classList.add("hidden");
         el.style.display = "none";
         el.style.opacity = "0";

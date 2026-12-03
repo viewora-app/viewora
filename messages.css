@@ -2331,3 +2331,75 @@ a.newMessageFab {
 .viewora-confirm-sheet .vcs-ok.danger {
   background: #ef4444;
 }
+
+
+
+/* =========================================================
+   VIEWORA MESSAGES PREMIUM V3
+========================================================= */
+:root {
+  --msg-bg: #07080f;
+  --msg-surface: rgba(255,255,255,.04);
+  --msg-surface-2: rgba(255,255,255,.07);
+  --msg-border: rgba(255,255,255,.06);
+  --msg-accent: #8b5cf6;
+  --msg-accent-2: #6366f1;
+  --msg-text: #f3f4f6;
+  --msg-muted: rgba(255,255,255,.55);
+  --msg-muted-2: rgba(255,255,255,.4);
+  --msg-online: #34d399;
+}
+
+body.messagesPage, .messagesPage, #messagesApp {
+  background:
+    radial-gradient(800px 400px at 0% 0%, rgba(124,58,237,.14), transparent 55%),
+    var(--msg-bg) !important;
+}
+
+.messagesHeader, .msgHeader, header.messagesHeader {
+  background: rgba(10,11,18,.9) !important;
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--msg-border) !important;
+}
+
+.chatCard {
+  background: var(--msg-surface) !important;
+  border: 1px solid var(--msg-border) !important;
+  border-radius: 16px !important;
+  margin: 6px 12px !important;
+  padding: 12px 12px !important;
+  transition: background .15s ease, transform .12s ease, border-color .15s ease;
+}
+.chatCard:active {
+  transform: scale(0.985);
+  background: var(--msg-surface-2) !important;
+}
+.chatCard.unread {
+  border-color: rgba(139,92,246,.35) !important;
+  background: linear-gradient(90deg, rgba(139,92,246,.12), var(--msg-surface)) !important;
+}
+.chatAvatar img {
+  border: 2px solid rgba(255,255,255,.08);
+  box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+.chatName {
+  font-weight: 700 !important;
+  letter-spacing: .01em;
+}
+.unreadBadge {
+  background: linear-gradient(135deg, #8b5cf6, #6366f1) !important;
+  color: #fff !important;
+  box-shadow: 0 4px 12px rgba(99,102,241,.35);
+  min-width: 20px;
+  height: 20px;
+  font-weight: 800;
+}
+.onlineDot {
+  background: var(--msg-online) !important;
+  box-shadow: 0 0 0 2px #0a0b12;
+}
+.searchBar, .messagesSearch {
+  background: rgba(255,255,255,.06) !important;
+  border: 1px solid var(--msg-border) !important;
+  border-radius: 14px !important;
+}

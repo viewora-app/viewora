@@ -21,12 +21,12 @@
       font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
     }
     .splash-wrap{
-      display:flex;flex-direction:column;align-items:center;gap:18px;
+      display:flex;flex-direction:column;align-items:center;gap:16px;
       opacity:0;animation:fadeIn .4s ease .05s forwards;
     }
     .logo{
       width:108px;height:108px;object-fit:contain;
-      border-radius:28px; /* curved / squircle */
+      border-radius:28px;
       box-shadow:0 12px 48px rgba(124,58,237,.35);
       background:#111;
     }
@@ -41,7 +41,7 @@
   </style>
 </head>
 <body>
-  <div class="splash-wrap">
+  <div class="splash-wrap" id="splashWrap">
     <img class="logo" src="icon-192.png" alt="Viewora"
          onerror="this.onerror=null;this.src='assets/logo.png'">
     <div class="brand">Viewora</div>
@@ -53,15 +53,8 @@
   <script>
   (function () {
     var DONE = "viewora_splash_done";
-    var LOCK = "viewora_splash_lock";
-
     if (window.__vieworaSplashRan) return;
     window.__vieworaSplashRan = true;
-
-    try {
-      sessionStorage.setItem(DONE, "1");
-      sessionStorage.setItem(LOCK, "1");
-    } catch (e) {}
 
     function safeNext(n) {
       if (!n) return null;
@@ -96,13 +89,26 @@
     function go(url) {
       if (gone) return;
       gone = true;
+      try { sessionStorage.setItem(DONE, "1"); } catch (e) {}
       try { location.replace(url || "index.html"); } catch (e) {
         location.href = url || "index.html";
       }
     }
 
-    var minMs = 900;
+    // If splash already shown this session → instant leave (no double)
+    try {
+      if (sessionStorage.getItem(DONE) === "1") {
+        var wrap = document.getElementById("splashWrap");
+        if (wrap) wrap.style.display = "none";
+        // still route by auth quickly
+      }
+    } catch (e) {}
+
+    var already = false;
+    try { already = sessionStorage.getItem(DONE) === "1"; } catch (e) {}
+    var minMs = already ? 0 : 750;
     var start = Date.now();
+
     function finish(user) {
       var wait = Math.max(0, minMs - (Date.now() - start));
       setTimeout(function () { go(targetForUser(user)); }, wait);
@@ -121,7 +127,7 @@
         setTimeout(function () {
           try { unsub && unsub(); } catch (e) {}
           finish(null);
-        }, 2500);
+        }, already ? 800 : 2200);
       } catch (e) {
         finish(null);
       }
