@@ -432,8 +432,8 @@
 
     </main>
 
-    <!-- SINGLE SPLASH (once per session — Instagram style) -->
-    <div id="vieworaSplash" class="viewora-splash" aria-live="polite" aria-label="Viewora">
+    <!-- ONE splash only: skipped in PWA (system splash already shown) -->
+    <div id="vieworaSplash" class="viewora-splash is-hide" aria-hidden="true" style="display:none">
       <div class="viewora-splash-inner">
         <img class="viewora-splash-logo" src="icon-192.png" alt="Viewora"
              onerror="this.onerror=null;this.src='assets/logo.png'">
@@ -445,14 +445,14 @@
         position:fixed;inset:0;z-index:99999;
         display:flex;align-items:center;justify-content:center;
         background:#000;
-        transition:opacity .35s ease, visibility .35s ease;
+        transition:opacity .28s ease, visibility .28s ease;
       }
       .viewora-splash.is-hide{
-        opacity:0;visibility:hidden;pointer-events:none;
+        opacity:0!important;visibility:hidden!important;pointer-events:none!important;display:none!important;
       }
       .viewora-splash-inner{
         display:flex;flex-direction:column;align-items:center;gap:16px;
-        animation:vsIn .45s ease both;
+        animation:vsIn .4s ease both;
       }
       .viewora-splash-logo{
         width:108px;height:108px;object-fit:contain;
@@ -465,42 +465,76 @@
         letter-spacing:.02em;font-family:Inter,system-ui,sans-serif;
       }
       @keyframes vsIn{
-        from{opacity:0;transform:scale(.92)}
+        from{opacity:0;transform:scale(.94)}
         to{opacity:1;transform:none}
+      }
+      /* never show old loaders */
+      #loadingOverlay, .loadingOverlay, .premiumLoading, #pageLoader, .pageLoader {
+        display:none!important;visibility:hidden!important;pointer-events:none!important;
       }
     </style>
     <script>
-    (function(){
-      var KEY="viewora_splash_done";
-      var el=document.getElementById("vieworaSplash");
-      if(!el) return;
-      try{
-        if(sessionStorage.getItem(KEY)==="1"){
-          el.classList.add("is-hide");
-          el.style.display="none";
-          return;
-        }
-      }catch(e){}
-      var minMs=700, start=Date.now(), hidden=false;
-      function hide(){
-        if(hidden) return;
-        hidden=true;
-        try{ sessionStorage.setItem(KEY,"1"); }catch(e){}
-        el.classList.add("is-hide");
-        setTimeout(function(){ try{ el.remove(); }catch(e){} }, 400);
+    (function () {
+      var KEY = "viewora_splash_done";
+      var el = document.getElementById("vieworaSplash");
+      if (!el) return;
+
+      function isPwaShell() {
+        try {
+          if (window.matchMedia("(display-mode: standalone)").matches) return true;
+          if (window.matchMedia("(display-mode: fullscreen)").matches) return true;
+          if (window.matchMedia("(display-mode: minimal-ui)").matches) return true;
+          if (window.navigator.standalone === true) return true; // iOS
+        } catch (e) {}
+        return false;
       }
-      // hide when page interactive OR max wait
-      function tryHide(){
-        var wait=Math.max(0, minMs-(Date.now()-start));
+
+      function markDone() {
+        try { sessionStorage.setItem(KEY, "1"); } catch (e) {}
+      }
+
+      function hide() {
+        markDone();
+        el.classList.add("is-hide");
+        el.setAttribute("aria-hidden", "true");
+        el.style.display = "none";
+        try { el.remove(); } catch (e) {}
+      }
+      window.__vieworaHideSplash = hide;
+
+      // 1) Already shown this session → never again
+      try {
+        if (sessionStorage.getItem(KEY) === "1") { hide(); return; }
+      } catch (e) {}
+
+      // 2) Installed app / PWA → OS already showed icon splash → skip in-page
+      if (isPwaShell()) { hide(); return; }
+
+      // 3) Came from splash.html → skip second
+      try {
+        if (/splash\.html/i.test(document.referrer || "")) { hide(); return; }
+      } catch (e) {}
+
+      // 4) Browser tab first open → show ONE branded splash briefly
+      el.classList.remove("is-hide");
+      el.style.display = "flex";
+      el.setAttribute("aria-hidden", "false");
+      markDone(); // set early so no other page re-shows
+
+      var start = Date.now();
+      var minMs = 650;
+      var hidden = false;
+      function finish() {
+        if (hidden) return;
+        hidden = true;
+        var wait = Math.max(0, minMs - (Date.now() - start));
         setTimeout(hide, wait);
       }
-      if(document.readyState==="complete") tryHide();
-      else window.addEventListener("load", tryHide);
-      setTimeout(hide, 1800); // hard cap
-      window.__vieworaHideSplash=hide;
+      if (document.readyState === "complete") finish();
+      else window.addEventListener("load", finish, { once: true });
+      setTimeout(finish, 1400);
     })();
     </script>
-    <!-- keep id for old JS that looks for loadingOverlay -->
     <div id="loadingOverlay" class="loadingOverlay hidden" style="display:none!important" aria-hidden="true"></div>
 
     <!-- IMAGE VIEWER -->
