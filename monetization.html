@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
   <meta name="theme-color" content="#08080d" />
-  <title>Viewora · Earnings</title>
+  <title>Viewora · Monetization</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" />
   <link rel="stylesheet" href="monetization.css" />
@@ -15,8 +15,8 @@
       <i class="fa-solid fa-arrow-left"></i>
     </button>
     <div class="mono-title-wrap">
-      <h1>Earnings</h1>
-      <p>Creator Monetization</p>
+      <h1>Monetization</h1>
+      <p>Viewora AdSense earnings</p>
     </div>
     <button type="button" class="mono-icon" id="btnCurrency" aria-label="Currency">
       <span id="btnCurrencyLabel">$</span>
@@ -24,10 +24,24 @@
   </header>
 
   <main class="mono-main">
+    <section class="mono-status-card" id="statusCard">
+      <div class="mono-status-row">
+        <span class="mono-status-dot" id="statusDot"></span>
+        <div>
+          <strong id="statusTitle">Checking status…</strong>
+          <p id="statusDesc">Default: not monetized until you qualify.</p>
+        </div>
+      </div>
+      <ul class="mono-req" id="reqList">
+        <li data-req="account"><i class="fa-solid fa-circle"></i> Account active</li>
+        <li data-req="content"><i class="fa-solid fa-circle"></i> Post videos / shorts / live</li>
+        <li data-req="views"><i class="fa-solid fa-circle"></i> Views on your content</li>
+        <li data-req="policy"><i class="fa-solid fa-circle"></i> Follow community guidelines</li>
+      </ul>
+    </section>
+
     <section class="mono-hero">
       <div class="mono-aura" id="greenAura" aria-hidden="true"></div>
-
-      <!-- 3D Glass Gullak -->
       <div class="gullak-scene" id="ringWrap">
         <div class="gullak-rope"></div>
         <div class="gullak-mouth"></div>
@@ -37,14 +51,13 @@
           <div class="gullak-amount">
             <span class="mono-currency" id="currencySymbol">$</span>
             <span class="mono-amount" id="displayAmount">0.00</span>
-            <span class="mono-label">Total earnings</span>
+            <span class="mono-label">Available balance</span>
           </div>
           <div class="gullak-crack hidden" id="glassCrack"></div>
         </div>
       </div>
-
-      <p class="mono-sub" id="lblPeriod">Available balance · USD</p>
-      <p class="mono-empty-hint" id="emptyHint">No earnings yet. Create content &amp; go live to start earning.</p>
+      <p class="mono-sub" id="lblPeriod">From Viewora AdSense · USD</p>
+      <p class="mono-empty-hint" id="emptyHint">Balance stays $0.00 until AdSense revenue is credited to your account.</p>
 
       <div class="mono-actions">
         <button type="button" class="mono-btn primary" id="btnCalculate">
@@ -60,66 +73,41 @@
 
     <section class="mono-stats">
       <div class="mono-stat">
-        <span class="mono-stat-val" id="statMonth">$0.00</span>
-        <span class="mono-stat-lab">This month</span>
+        <span class="mono-stat-val" id="statAdsense">$0.00</span>
+        <span class="mono-stat-lbl">AdSense</span>
       </div>
       <div class="mono-stat">
-        <span class="mono-stat-val" id="statPending">$0.00</span>
-        <span class="mono-stat-lab">Pending</span>
+        <span class="mono-stat-val" id="statMonth">$0.00</span>
+        <span class="mono-stat-lbl">This month</span>
       </div>
       <div class="mono-stat">
         <span class="mono-stat-val" id="statViews">0</span>
-        <span class="mono-stat-lab">Paid views</span>
+        <span class="mono-stat-lbl">Monetized views</span>
       </div>
     </section>
 
-    <section class="mono-card">
-      <h2>Revenue sources</h2>
-      <p class="mono-card-hint">Only eligible sources count. Others stay 0.00.</p>
-      <ul class="mono-list">
-        <li>
-          <span class="mono-li-icon gifts"><i class="fa-solid fa-gift"></i></span>
-          <div><strong>Live gifts</strong><small>Fans during live</small></div>
-          <em id="amtGifts">$0.00</em>
-        </li>
-        <li>
-          <span class="mono-li-icon ads"><i class="fa-solid fa-rectangle-ad"></i></span>
-          <div><strong>Creator ads</strong><small>Eligible long videos</small></div>
-          <em id="amtAds">$0.00</em>
-        </li>
-        <li>
-          <span class="mono-li-icon subs"><i class="fa-solid fa-crown"></i></span>
-          <div><strong>Subscriptions</strong><small>Monthly supporters</small></div>
-          <em id="amtSubs">$0.00</em>
-        </li>
-        <li>
-          <span class="mono-li-icon tips"><i class="fa-solid fa-heart"></i></span>
-          <div><strong>Tips &amp; boosts</strong><small>One-time support</small></div>
-          <em id="amtTips">$0.00</em>
-        </li>
-        <li>
-          <span class="mono-li-icon products"><i class="fa-solid fa-bag-shopping"></i></span>
-          <div><strong>Products</strong><small>Store / digital items</small></div>
-          <em id="amtProducts">$0.00</em>
-        </li>
-      </ul>
+    <section class="mono-info">
+      <h2>How you earn</h2>
+      <p>Viewora shows ads (AdSense) on eligible content. Your share of that revenue is added here. No fake balance — only real credited earnings.</p>
+      <h2>Withdraw</h2>
+      <p>Minimum <strong>$10.00</strong> (or local equivalent). Add UPI / PayPal / bank in Settings → Payments.</p>
     </section>
-
-    <div class="mono-sheet hidden" id="currencySheet">
-      <div class="mono-sheet-bg" data-close="cur"></div>
-      <div class="mono-sheet-panel">
-        <div class="mono-sheet-handle"></div>
-        <h3>Currency</h3>
-        <p class="mono-hint">Display currency · voice follows your phone language</p>
-        <div class="mono-lang-grid" id="currencyGrid"></div>
-      </div>
-    </div>
   </main>
 
-  <audio id="moneyAudio" preload="auto" src="assets/sounds/money-circle.mp3"></audio>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+  <div class="mono-sheet hidden" id="currencySheet">
+    <div class="mono-sheet-bg" data-close="cur"></div>
+    <div class="mono-sheet-panel">
+      <div class="mono-sheet-handle"></div>
+      <h3>Display currency</h3>
+      <div class="mono-cur-grid" id="currencyGrid"></div>
+    </div>
+  </div>
+
+  <div class="mono-toast hidden" id="monoToast"></div>
+
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <script src="firebase.js"></script>
   <script src="monetization.js"></script>
 </body>

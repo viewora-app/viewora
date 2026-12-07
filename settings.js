@@ -983,7 +983,7 @@
         "coins",
         "green",
         "Creator Monetization",
-        "Earnings, withdraw, eligibility"
+        "Viewora AdSense · balance & withdraw"
       );
       html += actionRow(
         "btnPayoutMethod",
@@ -1013,7 +1013,7 @@
         "shield-halved",
         "gray",
         "Secure payments",
-        "Razorpay for subscriptions · payouts reviewed by admin"
+        "Subscriptions via Razorpay · creator pay from Viewora AdSense"
       );
       html +=
         '</div></div><div class="group"><div class="groupTitle">Billing notes</div><div class="groupCard">';
