@@ -3,47 +3,219 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#08080d">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Viewora">
+  <meta name="description" content="Viewora — Create, Watch, Share & Connect.">
   <title>Viewora</title>
   <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <script>
-  /* Mark splash done BEFORE body paints so index never shows second */
-  (function () {
-    try { sessionStorage.setItem("viewora_splash_done", "1"); } catch (e) {}
-  })();
+    /* Prevent the home page from displaying a second splash. */
+    try { sessionStorage.setItem("viewora_splash_done", "1"); } catch (_) {}
   </script>
   <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    html,body{
-      height:100%;background:#000;
-      display:flex;align-items:center;justify-content:center;
-      overflow:hidden;
-      font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    :root {
+      color-scheme: dark;
+      --bg: #08080d;
+      --violet: #7657ff;
+      --blue: #3478ff;
+      --cyan: #43d9ff;
     }
-    .splash-wrap{
-      display:flex;flex-direction:column;align-items:center;gap:16px;
-      animation:fadeIn .35s ease both;
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      min-width: 280px;
+      min-height: 100%;
+      margin: 0;
     }
-    .logo{
-      width:108px;height:108px;object-fit:contain;
-      border-radius:28px;
-      box-shadow:0 12px 48px rgba(124,58,237,.35);
-      background:#111;
+    body {
+      min-height: 100vh;
+      min-height: 100svh;
+      min-height: 100dvh;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      padding:
+        max(20px, env(safe-area-inset-top))
+        max(20px, env(safe-area-inset-right))
+        max(20px, env(safe-area-inset-bottom))
+        max(20px, env(safe-area-inset-left));
+      background:
+        radial-gradient(ellipse at 50% 42%, rgba(82, 64, 180, .20), transparent 34%),
+        radial-gradient(ellipse at 16% 84%, rgba(30, 105, 190, .12), transparent 34%),
+        radial-gradient(ellipse at 86% 18%, rgba(111, 57, 190, .12), transparent 32%),
+        var(--bg);
+      color: #fff;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    .brand{color:#fff;font-size:22px;font-weight:700;letter-spacing:.02em}
-    @keyframes fadeIn{
-      from{opacity:0;transform:scale(.94)}
-      to{opacity:1;transform:none}
+    .splash-scene {
+      position: relative;
+      isolation: isolate;
+      width: min(100%, 620px);
+      min-height: min(76vh, 620px);
+      min-height: min(76svh, 620px);
+      display: grid;
+      place-items: center;
+      text-align: center;
+    }
+    .ambient {
+      position: absolute;
+      z-index: -1;
+      width: clamp(220px, 58vw, 430px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: conic-gradient(from 20deg, transparent, rgba(93, 76, 255, .23), transparent 35%, rgba(39, 177, 255, .16), transparent 70%);
+      filter: blur(24px);
+      animation: ambientTurn 18s linear infinite;
+    }
+    .orbit {
+      position: absolute;
+      width: clamp(190px, 48vw, 330px);
+      aspect-ratio: 1;
+      border: 1px solid rgba(172, 164, 255, .13);
+      border-radius: 50%;
+      box-shadow: 0 0 55px rgba(97, 76, 255, .08), inset 0 0 45px rgba(97, 76, 255, .05);
+      animation: orbitPulse 3.6s ease-in-out infinite;
+    }
+    .orbit::before, .orbit::after {
+      content: "";
+      position: absolute;
+      border-radius: inherit;
+      inset: 13%;
+      border: 1px solid rgba(75, 172, 255, .10);
+    }
+    .orbit::after { inset: 27%; border-color: rgba(174, 135, 255, .10); }
+    .brand-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      animation: brandEnter .85s cubic-bezier(.2,.75,.25,1) both;
+    }
+    .logo-frame {
+      position: relative;
+      width: clamp(84px, 19vw, 132px);
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      margin-bottom: clamp(20px, 4vh, 30px);
+      border-radius: 30%;
+      background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(255,255,255,.025));
+      border: 1px solid rgba(255,255,255,.18);
+      box-shadow: 0 22px 70px rgba(0,0,0,.42), 0 0 54px rgba(104,78,255,.23);
+      overflow: hidden;
+    }
+    .logo-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(255,255,255,.16), transparent 48%);
+      pointer-events: none;
+    }
+    .logo {
+      display: block;
+      width: 76%;
+      height: 76%;
+      object-fit: contain;
+      filter: drop-shadow(0 7px 20px rgba(0,0,0,.25));
+    }
+    .wordmark {
+      margin: 0;
+      color: #fff;
+      font-size: clamp(30px, 7vw, 48px);
+      line-height: 1.05;
+      font-weight: 800;
+      letter-spacing: -.055em;
+    }
+    .tagline {
+      margin: 13px 0 0;
+      color: rgba(231,232,255,.66);
+      font-size: clamp(11px, 2.7vw, 14px);
+      font-weight: 500;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+    .loading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: clamp(34px, 7vh, 54px);
+      color: rgba(220,222,245,.55);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    .loading-dots { display: flex; gap: 4px; }
+    .loading-dots i {
+      width: 4px; height: 4px; border-radius: 50%;
+      background: #9d8cff;
+      animation: dotBeat 1s ease-in-out infinite;
+    }
+    .loading-dots i:nth-child(2) { animation-delay: .14s; }
+    .loading-dots i:nth-child(3) { animation-delay: .28s; }
+    .footer-note {
+      position: absolute;
+      bottom: max(8px, env(safe-area-inset-bottom));
+      left: 0; right: 0;
+      color: rgba(200,202,224,.30);
+      font-size: 10px;
+      letter-spacing: .12em;
+      text-align: center;
+    }
+    @keyframes brandEnter {
+      from { opacity: 0; transform: translateY(12px) scale(.965); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes ambientTurn { to { transform: rotate(360deg); } }
+    @keyframes orbitPulse { 50% { transform: scale(1.045); opacity: .62; } }
+    @keyframes dotBeat { 0%, 80%, 100% { opacity: .25; transform: scale(.75); } 40% { opacity: 1; transform: scale(1.2); } }
+    @media (max-height: 480px) and (orientation: landscape) {
+      .splash-scene { min-height: 90svh; }
+      .logo-frame { width: clamp(58px, 17vh, 86px); margin-bottom: 10px; }
+      .wordmark { font-size: clamp(25px, 7vh, 34px); }
+      .tagline { margin-top: 7px; }
+      .loading { margin-top: 16px; }
+      .orbit { width: min(58vh, 240px); }
+    }
+    @media (min-width: 900px) {
+      .splash-scene { min-height: min(82vh, 720px); }
+      .logo-frame { width: 132px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+      }
     }
   </style>
 </head>
 <body>
-  <div class="splash-wrap" id="splashWrap">
-    <img class="logo" src="icon-192.png" alt="Viewora"
-         onerror="this.onerror=null;this.src='assets/logo.png'">
-    <div class="brand">Viewora</div>
-  </div>
+  <main class="splash-scene" aria-label="Viewora is loading">
+    <div class="ambient" aria-hidden="true"></div>
+    <div class="orbit" aria-hidden="true"></div>
+    <section class="brand-stack">
+      <div class="logo-frame">
+        <img class="logo" src="icon-192.png" alt="Viewora"
+             onerror="this.onerror=null;this.src='assets/logo.png'">
+      </div>
+      <h1 class="wordmark">Viewora</h1>
+      <p class="tagline">Create · Watch · Share · Connect</p>
+      <div class="loading" aria-live="polite">
+        <span>Loading your world</span>
+        <span class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+    </section>
+    <div class="footer-note">A WORLD OF STORIES</div>
+  </main>
+
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="firebase.js"></script>
@@ -52,49 +224,62 @@
     if (window.__vieworaSplashRan) return;
     window.__vieworaSplashRan = true;
 
-    function safeNext(n) {
-      if (!n) return null;
-      n = String(n);
-      if (/^https?:/i.test(n) || n.indexOf("//") !== -1) return null;
-      if (/\.\./.test(n) || /splash\.html/i.test(n)) return null;
-      return n;
+    function safeNext(value) {
+      if (!value) return null;
+      value = String(value).trim();
+      /* Only allow a local relative destination; reject protocol and traversal. */
+      if (!value || value.charAt(0) === "/" || value.indexOf("\\") !== -1 ||
+          value.indexOf(":") !== -1 || value.indexOf("//") !== -1 ||
+          value.indexOf("..") !== -1 || /splash\.html/i.test(value)) return null;
+      return value;
     }
     function hasSavedAccounts() {
       try {
-        var a = JSON.parse(localStorage.getItem("viewora_saved_accounts") || "[]");
-        return Array.isArray(a) && a.length > 0;
-      } catch (e) { return false; }
+        var accounts = JSON.parse(localStorage.getItem("viewora_saved_accounts") || "[]");
+        return Array.isArray(accounts) && accounts.length > 0;
+      } catch (_) { return false; }
     }
     function targetForUser(user) {
       try {
-        var n = safeNext(new URLSearchParams(location.search).get("next"));
-        if (n) return n;
-      } catch (e) {}
+        var next = safeNext(new URLSearchParams(location.search).get("next"));
+        if (next) return next;
+      } catch (_) {}
       if (user) return "index.html";
-      if (hasSavedAccounts()) return "login.html";
-      return "signup.html";
+      return hasSavedAccounts() ? "login.html" : "signup.html";
     }
     var gone = false;
     function go(url) {
       if (gone) return;
       gone = true;
-      try { sessionStorage.setItem("viewora_splash_done", "1"); } catch (e) {}
-      try { location.replace(url || "index.html"); } catch (e) { location.href = url || "index.html"; }
+      try { sessionStorage.setItem("viewora_splash_done", "1"); } catch (_) {}
+      try { location.replace(url || "index.html"); }
+      catch (_) { location.href = url || "index.html"; }
     }
     var start = Date.now();
-    var minMs = 700;
+    var minMs = 900;
+    var timeoutId;
     function finish(user) {
+      if (gone) return;
+      clearTimeout(timeoutId);
       var wait = Math.max(0, minMs - (Date.now() - start));
       setTimeout(function () { go(targetForUser(user)); }, wait);
     }
     try {
-      if (typeof firebase === "undefined" || !firebase.auth) { finish(null); return; }
+      if (typeof firebase === "undefined" || !firebase.auth) {
+        finish(null);
+        return;
+      }
       var unsub = firebase.auth().onAuthStateChanged(function (user) {
-        try { unsub && unsub(); } catch (e) {}
+        try { if (unsub) unsub(); } catch (_) {}
         finish(user);
       });
-      setTimeout(function () { try { unsub && unsub(); } catch (e) {} finish(null); }, 2000);
-    } catch (e) { finish(null); }
+      timeoutId = setTimeout(function () {
+        try { if (unsub) unsub(); } catch (_) {}
+        finish(null);
+      }, 2200);
+    } catch (_) {
+      finish(null);
+    }
   })();
   </script>
 </body>
