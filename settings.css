@@ -1223,3 +1223,49 @@ html, body {
     max-width: 640px !important; margin-left: auto !important; margin-right: auto !important;
   }
 }
+
+/* ============================================================
+   VIEWORA SETTINGS — GLOBAL NAV-SAFE TOAST FIX
+   Keep this block at the very end of settings.css.
+   The global bottom navigation uses z-index: 99999.
+============================================================ */
+.toast {
+  position: fixed !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: calc(var(--nav-h, 64px) + env(safe-area-inset-bottom, 0px) + 14px) !important;
+  z-index: 100000 !important;
+  width: max-content;
+  max-width: min(92vw, 520px) !important;
+  min-width: 0;
+  padding: 13px 16px !important;
+  line-height: 1.4 !important;
+  text-align: center;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  transform: translate3d(-50%, 16px, 0) !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .22s ease, transform .22s ease, visibility .22s ease !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .42) !important;
+}
+
+.toast.show {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transform: translate3d(-50%, 0, 0) !important;
+}
+
+@media (max-width: 420px) {
+  .toast {
+    max-width: calc(100vw - 28px) !important;
+    font-size: 13px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    transition: none !important;
+  }
+}
