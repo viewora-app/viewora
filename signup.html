@@ -18,14 +18,146 @@
     <div class="welcomeHero">
       <div class="lang">English (India)</div>
       <div class="heroArt">
-        <div class="engageGrid">
-          <!-- Replace these 4 images with your Viewora engagement screenshots -->
-          <div class="engageCard e1"><img src="assets/engage-1.png" alt="" onerror="this.parentElement.classList.add('fallback')"></div>
-          <div class="engageCard e2"><img src="assets/engage-2.png" alt="" onerror="this.parentElement.classList.add('fallback')"></div>
-          <div class="engageCard e3"><img src="assets/engage-3.png" alt="" onerror="this.parentElement.classList.add('fallback')"></div>
-          <div class="engageCard e4"><img src="assets/engage-4.png" alt="" onerror="this.parentElement.classList.add('fallback')"></div>
+        <!-- Big swipeable circular card carousel -->
+        <div class="engageCarousel" id="engageCarousel" aria-label="Viewora highlights">
+          <div class="engageTrack" id="engageTrack">
+            <div class="engageCard" data-i="0">
+              <img src="assets/engage-1.png" alt="Viewora"
+                   onerror="this.onerror=null;this.src='assets/engage-1.jpg';this.onerror=function(){this.parentElement.classList.add('fallback')}">
+            </div>
+            <div class="engageCard" data-i="1">
+              <img src="assets/engage-2.png" alt="Viewora"
+                   onerror="this.onerror=null;this.src='assets/engage-2.jpg';this.onerror=function(){this.parentElement.classList.add('fallback')}">
+            </div>
+            <div class="engageCard" data-i="2">
+              <img src="assets/engage-3.png" alt="Viewora"
+                   onerror="this.onerror=null;this.src='assets/engage-3.jpg';this.onerror=function(){this.parentElement.classList.add('fallback')}">
+            </div>
+            <div class="engageCard" data-i="3">
+              <img src="assets/engage-4.png" alt="Viewora"
+                   onerror="this.onerror=null;this.src='assets/engage-4.jpg';this.onerror=function(){this.parentElement.classList.add('fallback')}">
+            </div>
+          </div>
+          <div class="engageDots" id="engageDots" aria-hidden="true"></div>
         </div>
       </div>
+      <script>
+      (function () {
+        var root = document.getElementById("engageCarousel");
+        var track = document.getElementById("engageTrack");
+        if (!root || !track) return;
+        var cards = Array.prototype.slice.call(track.querySelectorAll(".engageCard"));
+        var n = cards.length;
+        if (!n) return;
+        var idx = 0;
+        var startX = 0, dx = 0, dragging = false;
+
+        function norm(i) {
+          return ((i % n) + n) % n;
+        }
+
+        function layout(anim) {
+          cards.forEach(function (card, i) {
+            var d = i - idx;
+            // shortest circular distance
+            if (d > n / 2) d -= n;
+            if (d < -n / 2) d += n;
+            var abs = Math.abs(d);
+            var x = d * 72;
+            var z = 100 - abs * 40;
+            var scale = d === 0 ? 1 : (abs === 1 ? 0.82 : 0.68);
+            var rot = d * -14;
+            var opacity = abs > 2 ? 0 : (d === 0 ? 1 : abs === 1 ? 0.92 : 0.55);
+            card.style.zIndex = String(z);
+            card.style.opacity = String(opacity);
+            card.style.pointerEvents = d === 0 ? "auto" : "none";
+            card.classList.toggle("is-front", d === 0);
+            card.classList.toggle("is-side", abs === 1);
+            var t = "translate(-50%, -50%) translateX(" + x + "%) rotateY(" + (-d * 18) + "deg) rotateZ(" + rot + "deg) scale(" + scale + ")";
+            card.style.transform = t;
+            card.style.transition = anim === false ? "none" : "transform .45s cubic-bezier(.2,.8,.2,1), opacity .35s ease";
+          });
+          var dots = document.getElementById("engageDots");
+          if (dots) {
+            dots.innerHTML = cards.map(function (_, i) {
+              return '<span class="engageDot' + (i === idx ? " on" : "") + '"></span>';
+            }).join("");
+          }
+        }
+
+        function go(dir) {
+          idx = norm(idx + dir);
+          layout(true);
+        }
+
+        // Touch / mouse swipe
+        function onStart(x) {
+          dragging = true;
+          startX = x;
+          dx = 0;
+          layout(false);
+        }
+        function onMove(x) {
+          if (!dragging) return;
+          dx = x - startX;
+          // live drag hint on front card
+          var front = cards[idx];
+          if (front) {
+            var pull = Math.max(-40, Math.min(40, dx * 0.15));
+            front.style.transition = "none";
+            front.style.transform =
+              "translate(-50%, -50%) translateX(" + pull + "px) rotateY(" + (-pull * 0.3) + "deg) scale(1)";
+          }
+        }
+        function onEnd() {
+          if (!dragging) return;
+          dragging = false;
+          if (dx < -48) go(1);
+          else if (dx > 48) go(-1);
+          else layout(true);
+          dx = 0;
+        }
+
+        root.addEventListener("touchstart", function (e) {
+          if (e.touches[0]) onStart(e.touches[0].clientX);
+        }, { passive: true });
+        root.addEventListener("touchmove", function (e) {
+          if (e.touches[0]) onMove(e.touches[0].clientX);
+        }, { passive: true });
+        root.addEventListener("touchend", onEnd);
+        root.addEventListener("touchcancel", onEnd);
+
+        root.addEventListener("mousedown", function (e) {
+          onStart(e.clientX);
+        });
+        window.addEventListener("mousemove", function (e) {
+          if (dragging) onMove(e.clientX);
+        });
+        window.addEventListener("mouseup", onEnd);
+
+        // Tap sides / arrows via click on carousel edges
+        root.addEventListener("click", function (e) {
+          if (Math.abs(dx) > 10) return;
+          var rect = root.getBoundingClientRect();
+          var mid = rect.left + rect.width / 2;
+          if (e.clientX < mid - 30) go(-1);
+          else if (e.clientX > mid + 30) go(1);
+        });
+
+        // Auto slow rotate
+        var auto = setInterval(function () {
+          if (dragging) return;
+          if (document.hidden) return;
+          go(1);
+        }, 3200);
+        root.addEventListener("pointerdown", function () {
+          clearInterval(auto);
+        }, { once: true });
+
+        layout(false);
+        requestAnimationFrame(function () { layout(true); });
+      })();
+      </script>
       <h1>Join Viewora</h1>
       <p class="sub">Create, watch, share &amp; connect with people who get you.</p>
       <button type="button" class="btnPrimary" data-go="contact">Get started</button>
