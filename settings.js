@@ -1335,6 +1335,38 @@
           return;
         }
 
+        /* Push master switch: request browser permission only after the user's tap. */
+        if (key === "push" && next) {
+          if (!user) {
+            if (swEl) swEl.classList.toggle("on", false);
+            toast("Please sign in first");
+            return;
+          }
+          if (!window.VieworaFCM || typeof window.VieworaFCM.enablePush !== "function") {
+            if (swEl) swEl.classList.toggle("on", false);
+            setPref("push", false);
+            toast("Push service is not ready. Refresh and try again.");
+            return;
+          }
+          toast("Requesting notification permission…");
+          var pushToken = await window.VieworaFCM.enablePush();
+          if (!pushToken) {
+            if (swEl) swEl.classList.toggle("on", false);
+            setPref("push", false);
+            toast("Push not enabled. Check browser permission and try again.");
+            return;
+          }
+          setPref("push", true);
+          toast("Push notifications enabled on this device");
+          return;
+        }
+
+        if (key === "push" && !next) {
+          setPref("push", false);
+          toast("Push notifications turned off");
+          return;
+        }
+
         setPref(key, next);
         toast(
           (btn.querySelector(".rowTitle") || {}).textContent +
