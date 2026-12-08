@@ -2218,6 +2218,7 @@
                     }
                 } catch (_) {}
             });
+            __postMusicActiveBar = bar || null;
             __postMusicAudio.play().catch(function () {});
             document.querySelectorAll(".postMusicBar.isPlaying").forEach(function (el) {
                 el.classList.remove("isPlaying");
@@ -2270,33 +2271,53 @@
         // Instagram-style: play music of the most-visible post
         if (!window.IntersectionObserver) return;
 
-        const obs = new IntersectionObserver(
-            (entries) => {
-                // pick entry with highest intersection ratio among posts that have music
-                let best = null;
-                let bestRatio = 0.35;
-                entries.forEach((en) => {
-                    if (!en.isIntersecting) return;
-                    if (en.intersectionRatio >= bestRatio) {
-                        bestRatio = en.intersectionRatio;
-                        best = en.target;
-                    }
-                });
-                // also scan all observed if current batch empty
-                if (!best) return;
+        // Instagram-style: only the most-visible post plays music; half scrolled away → stop
+        var __postMusicRatios = new WeakMap();
+        var __postMusicPickTimer = null;
 
-                const bar = best.querySelector(".postMusicBar");
-                if (!bar) {
-                    stopPostMusic();
-                    return;
+        function pickActiveMusicPost() {
+            var best = null;
+            var bestRatio = 0;
+            document.querySelectorAll(".vieworaPostCard").forEach(function (card) {
+                var r = __postMusicRatios.get(card) || 0;
+                if (r > bestRatio) {
+                    bestRatio = r;
+                    best = card;
                 }
-                const url = bar.getAttribute("data-music-url") || "";
-                if (url) playPostMusic(url, bar);
+            });
+            if (!best || bestRatio < 0.45) {
+                stopPostMusic();
+                return;
+            }
+            var bar = best.querySelector(".postMusicBar");
+            if (!bar) {
+                stopPostMusic();
+                return;
+            }
+            var url = bar.getAttribute("data-music-url") || "";
+            if (!url) {
+                stopPostMusic();
+                return;
+            }
+            if (__postMusicActiveBar === bar && __postMusicAudio && !__postMusicAudio.paused) {
+                return;
+            }
+            playPostMusic(url, bar);
+            __postMusicActiveBar = bar;
+        }
+
+        const obs = new IntersectionObserver(
+            function (entries) {
+                entries.forEach(function (en) {
+                    __postMusicRatios.set(en.target, en.isIntersecting ? en.intersectionRatio : 0);
+                });
+                clearTimeout(__postMusicPickTimer);
+                __postMusicPickTimer = setTimeout(pickActiveMusicPost, 60);
             },
             {
                 root: null,
-                rootMargin: "-15% 0px -35% 0px",
-                threshold: [0.25, 0.4, 0.55, 0.7, 0.85]
+                rootMargin: "-22% 0px -28% 0px",
+                threshold: [0, 0.15, 0.3, 0.45, 0.55, 0.7, 0.85, 1]
             }
         );
 
@@ -2319,13 +2340,15 @@
             });
         }
 
-        // pause when tab hidden
-        document.addEventListener("visibilitychange", () => {
-            if (document.hidden) {
-                try { __postMusicAudio && __postMusicAudio.pause(); } catch (_) {}
-            } else if (__postMusicAudio && __postMusicActiveBar) {
-                __postMusicAudio.play().catch(() => {});
-            }
+        // pause when tab hidden / leave page
+        document.addEventListener("visibilitychange", function () {
+            if (document.hidden) stopPostMusic();
+        });
+        window.addEventListener("pagehide", stopPostMusic);
+        window.addEventListener("beforeunload", stopPostMusic);
+        // stop when user switches feed tab (Videos ↔ Posts)
+        document.querySelectorAll(".feedTab, [data-feed]").forEach(function (tab) {
+            tab.addEventListener("click", function () { stopPostMusic(); }, true);
         });
     }
 
@@ -4388,11 +4411,17 @@
                                 );
 
                             // Collect all active stories; ranking happens after group
-                            // (own + following first, then discover public)
-                            var includeStory = true;
-                            if (currentUserUID && !isOwn && !isFollowed) {
-                                // mark as discover for ranking, still include
-                                data.__discover = true;
+                            // (own + following only — no public discover stories)
+                            // Instagram-style: only YOUR stories + people you FOLLOW
+                            // New / non-following users must NOT see others' stories
+                            var includeStory = false;
+                            if (isOwn) {
+                                includeStory = true;
+                            } else if (currentUserUID && isFollowed) {
+                                includeStory = true;
+                            } else if (!currentUserUID) {
+                                // Logged out: no one else's stories on home
+                                includeStory = false;
                             }
                             if (!includeStory) return;
 
@@ -5621,20 +5650,27 @@
         wireMessageBadge();
         loadMyStoryAvatarEarly();
 
-        loadPosts();
+        // Parallel home load — stories + posts + videos together (faster)
+        try {
+            loadStories();
+        } catch (e) { console.warn(e); }
+        try {
+            loadPosts();
+        } catch (e) { console.warn(e); }
+        try {
+            loadLongVideos();
+        } catch (e) { console.warn(e); }
+        setTimeout(function () {
+            try {
+                var c = document.getElementById("longVideoContainer");
+                if (c && typeof injectVideoLives === "function") injectVideoLives(c);
+            } catch (_) {}
+        }, 600);
 
-        loadLongVideos();
-            setTimeout(function () {
-                const c = document.getElementById("longVideoContainer");
-                if (c) injectVideoLives(c);
-            }, 800);
-
-        loadStories();
-
-        // Instagram-style: hide splash/loader once shell is ready
-        setTimeout(hideBootLoading, 600);
-        setTimeout(hideBootLoading, 1800);
-        setTimeout(hideBootLoading, 3500);
+        // Hide splash ASAP
+        setTimeout(hideBootLoading, 200);
+        setTimeout(hideBootLoading, 800);
+        setTimeout(hideBootLoading, 2000);
 
     }
 
