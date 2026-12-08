@@ -1,9 +1,7 @@
-/* Viewora Service Worker
- * One worker + one scope for PWA shell and Firebase Cloud Messaging.
- * Keep the Firebase project config in sync with the main app.
- */
+/* Viewora Service Worker — single PWA + FCM worker. */
+"use strict";
 
-const CACHE = "viewora-shell-v7-notifications";
+const CACHE = "viewora-shell-v8-push";
 const SHELL = [
   "./",
   "./index.html",
@@ -13,7 +11,7 @@ const SHELL = [
   "./icon-192.png"
 ];
 
-/* Firebase Messaging background handler */
+/* Firebase Messaging background handler. */
 try {
   importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
   importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
@@ -36,23 +34,24 @@ try {
     const data = (payload && payload.data) || {};
     const notification = (payload && payload.notification) || {};
 
-    const title = notification.title || data.title || "Viewora";
-    const body = notification.body || data.body || "You have a new notification.";
-    const rawLink = data.link || data.url || data.click_action || "./index.html";
+    /*
+     * FCM automatically displays background messages containing a notification
+     * payload. Do not call showNotification again or the user may see duplicates.
+     * Data-only messages are displayed here.
+     */
+    if (notification.title || notification.body) return;
 
-    // Use only same-origin destinations to prevent untrusted push data
-    // from navigating the app to an external website.
+    const title = data.title || "Viewora";
+    const body = data.body || "You have a new notification.";
+    const rawUrl = data.link || data.url || "index.html";
     let safeUrl = new URL("./index.html", self.registration.scope).href;
+
     try {
-      const candidate = new URL(rawLink, self.registration.scope);
-      if (candidate.origin === self.location.origin) {
-        safeUrl = candidate.href;
-      }
+      const candidate = new URL(rawUrl, self.registration.scope);
+      if (candidate.origin === self.location.origin) safeUrl = candidate.href;
     } catch (_) {}
 
-    // Backend should send a unique eventId/tag for each notification event.
-    // A stable tag may intentionally replace an older notification.
-    const tag = data.tag || (data.eventId ? "viewora-" + data.eventId : "viewora-" + Date.now());
+    const eventId = data.eventId || data.tag || ("evt-" + Date.now());
 
     return self.registration.showNotification(title, {
       body: body,
@@ -62,12 +61,10 @@ try {
         url: safeUrl,
         type: data.type || "general",
         storyId: data.storyId || "",
-        eventId: data.eventId || ""
+        eventId: eventId
       },
-      tag: tag,
+      tag: "viewora-" + eventId,
       renotify: false,
-      silent: false,
-      vibrate: [180, 100, 180],
       timestamp: Date.now()
     });
   });
@@ -75,7 +72,7 @@ try {
   console.warn("[Viewora SW] Firebase Messaging unavailable:", error);
 }
 
-/* Notification tap: focus an existing Viewora tab or open a new one. */
+/* Handle taps for notifications displayed by this worker. */
 self.addEventListener("notificationclick", function (event) {
   event.notification.close();
 
@@ -104,41 +101,35 @@ self.addEventListener("notificationclick", function (event) {
   );
 });
 
-/* PWA install */
+/* PWA install. */
 self.addEventListener("install", function (event) {
   event.waitUntil(
-    caches.open(CACHE)
-      .then(function (cache) {
-        return cache.addAll(SHELL).catch(function (error) {
-          console.warn("[Viewora SW] Some shell files were not cached:", error);
-        });
-      })
-      .then(function () {
-        return self.skipWaiting();
-      })
+    caches.open(CACHE).then(function (cache) {
+      return cache.addAll(SHELL).catch(function (error) {
+        console.warn("[Viewora SW] Shell cache incomplete:", error);
+      });
+    }).then(function () {
+      return self.skipWaiting();
+    })
   );
 });
 
-/* Activate this worker; delete only old Viewora shell caches. */
+/* Remove only older Viewora shell caches; leave unrelated app caches untouched. */
 self.addEventListener("activate", function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(
-        keys
-          .filter(function (key) {
-            return key.indexOf("viewora-shell-") === 0 && key !== CACHE;
-          })
-          .map(function (key) {
-            return caches.delete(key);
-          })
-      );
+      return Promise.all(keys.filter(function (key) {
+        return key.indexOf("viewora-shell-") === 0 && key !== CACHE;
+      }).map(function (key) {
+        return caches.delete(key);
+      }));
     }).then(function () {
       return self.clients.claim();
     })
   );
 });
 
-/* Network-first for HTML; cache fallback for offline use. */
+/* Network-first HTML; cache fallback for offline navigation. */
 self.addEventListener("fetch", function (event) {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -154,9 +145,7 @@ self.addEventListener("fetch", function (event) {
       fetch(request).then(function (response) {
         if (response && response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then(function (cache) {
-            cache.put(request, copy);
-          }).catch(function () {});
+          caches.open(CACHE).then(function (cache) { cache.put(request, copy); }).catch(function () {});
         }
         return response;
       }).catch(function () {
@@ -173,9 +162,7 @@ self.addEventListener("fetch", function (event) {
       fetch(request).then(function (response) {
         if (response && response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then(function (cache) {
-            cache.put(request, copy);
-          }).catch(function () {});
+          caches.open(CACHE).then(function (cache) { cache.put(request, copy); }).catch(function () {});
         }
         return response;
       }).catch(function () {
