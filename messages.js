@@ -483,36 +483,33 @@ function messagesCanonicalChatId(uidA, uidB) {
     return [String(uidA), String(uidB)].sort().join("_");
 }
 
+function messagesIsGenericName(value) {
+    const n = String(value || "").trim().toLowerCase();
+    return !n || ["viewora user", "unknown user", "user", "someone", "new user"].includes(n);
+}
+
 function messagesPeerFromChat(chat, me) {
     if (!chat) return "";
     const isG = !!(
-        chat.isGroup ||
-        chat.groupId ||
-        chat.chatType === "group" ||
-        chat.chatType === "community" ||
-        chat.chatType === "podcast" ||
+        chat.isGroup || chat.groupId || chat.chatType === "group" ||
+        chat.chatType === "community" || chat.chatType === "podcast" ||
         chat.chatType === "teamwork"
     );
     if (isG) return "";
-    let peer =
-        chat.userId ||
-        chat.peerId ||
-        chat.otherUid ||
-        chat.otherUserId ||
-        chat.uid ||
-        "";
+    me = String(me || "");
+    const candidates = [chat.peerId, chat.otherUid, chat.otherUserId, chat.userId, chat.uid, chat.senderId];
+    let peer = "";
+    for (const candidate of candidates) {
+        const id = String(candidate || "").trim();
+        if (id && id !== me && !id.includes("_")) { peer = id; break; }
+    }
     const cid = String(chat.chatId || chat.id || "");
-    if ((!peer || peer === me) && cid.indexOf("_") !== -1 && me) {
+    if (!peer && cid.includes("_") && me) {
         const parts = cid.split("_");
-        if (parts.length === 2) {
-            peer = parts[0] === me ? parts[1] : parts[0];
-        }
+        if (parts.length === 2) peer = parts[0] === me ? parts[1] : parts[0];
     }
-    // Legacy key was only the other user's uid
-    if (!peer && cid && cid.indexOf("_") === -1 && cid !== me) {
-        peer = cid;
-    }
-    return peer || "";
+    if (!peer && cid && !cid.includes("_") && cid !== me) peer = cid;
+    return peer;
 }
 
 /** One row per peer — merge image/video share duplicates */
@@ -567,7 +564,7 @@ function messagesDedupeChats(list) {
         winner.unreadCount = winner.unread;
         if (!winner.photoURL && loser.photoURL) winner.photoURL = loser.photoURL;
         if (!winner.profilePhoto && loser.profilePhoto) winner.profilePhoto = loser.profilePhoto;
-        if ((!winner.name || winner.name === "Unknown User") && loser.name) winner.name = loser.name;
+        if (messagesIsGenericName(winner.name) && !messagesIsGenericName(loser.name)) winner.name = loser.name;
         if (!winner.lastMessage && loser.lastMessage) winner.lastMessage = loser.lastMessage;
         byPeer.set(peer, winner);
     });
@@ -733,8 +730,8 @@ function messagesListenChats() {
                             }
                             return;
                         }
-                        const uid = chat.userId || chat.uid || "";
-                        if (!uid) return;
+                        const uid = messagesPeerFromChat(chat, messagesUID) || chat.userId || chat.uid || "";
+                        if (!uid || uid === messagesUID) return;
                         const snap = await db.ref("users/" + uid).once("value");
                         if (!snap.exists()) return;
                         const u = snap.val() || {};
@@ -774,13 +771,11 @@ function messagesListenChats() {
                                 "";
                             chat.profilePhoto = chat.photoURL;
                         }
-                        if (!chat.name || chat.name === "Unknown User") {
-                            chat.name =
-                                u.displayName ||
-                                u.name ||
-                                u.username ||
-                                chat.name;
+                        if (messagesIsGenericName(chat.name)) {
+                            chat.name = u.displayName || u.fullName || u.name || u.username || "User";
                         }
+                        chat.displayName = u.displayName || u.fullName || u.name || chat.name;
+                        chat.username = u.username || chat.username || "";
                     } catch (_) {}
                 })
             ).then(() => {
@@ -1414,10 +1409,10 @@ function messagesCreateCard(chat) {
     card.dataset.userid =
         chat.userId || "";
 
-    const name =
-        messagesEscape(
-            chat.name || "Unknown User"
-        );
+    const cardName = messagesIsGenericName(chat.name)
+        ? (chat.displayName || chat.fullName || chat.username || "User")
+        : chat.name;
+    const name = messagesEscape(cardName);
 
     const photo = vieworaChatAvatarUrl(chat);
 
@@ -4319,7 +4314,15 @@ console.log(
         e.preventDefault();
         location.href = "users.html";
     });
-    // findUsersBtn is an <a href="users.html"> — no blur modal
+    // Pencil beside Find People opens the existing New message sheet.
+    $("newMessageComposeBtn")?.addEventListener("click", function () {
+      const modal = $("newChatModal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      requestAnimationFrame(function () { modal.classList.add("show"); });
+      if (typeof messagesLoadUsers === "function") messagesLoadUsers("");
+    });
+    // findUsersBtn remains the dedicated Find People route.
     $("newChatBtn")?.addEventListener("click", openNew);
   }
 

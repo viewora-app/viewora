@@ -140,40 +140,27 @@
   }
 
   /* ---------- system notification ---------- */
-  function ensureNotifPermission() {
+  /* ---------- system notification ---------- */
+  async function showSystemNotification(title, body, peerId, chatId) {
     try {
-      if (!("Notification" in window)) return;
-      if (Notification.permission === "default") {
-        Notification.requestPermission().catch(() => {});
-      }
-    } catch (_) {}
-  }
-
-  function showSystemNotification(title, body, peerId) {
-    try {
-      if (!("Notification" in window)) return;
-      if (Notification.permission !== "granted") return;
-      // Only when tab hidden / background
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
       if (!document.hidden && document.visibilityState === "visible") return;
-
-      const n = new Notification(title || "New message", {
+      if (!("serviceWorker" in navigator)) return;
+      const registration = await navigator.serviceWorker.ready;
+      if (!registration || typeof registration.showNotification !== "function") return;
+      const safePeer = String(peerId || "");
+      const target = safePeer ? "chat.html?uid=" + encodeURIComponent(safePeer) : "messages.html";
+      await registration.showNotification(title || "New message", {
         body: body || "You have a new message on Viewora",
-        icon: "assets/logo.png",
-        badge: "assets/logo.png",
-        tag: "viewora-msg-" + (peerId || "x"),
-        renotify: true
+        icon: "icon-192.png",
+        badge: "icon-192.png",
+        tag: "chat-" + String(chatId || safePeer || "inbox"),
+        renotify: false,
+        data: { url: target, type: "chat" }
       });
-      n.onclick = function () {
-        window.focus();
-        openChatUrl(peerId || "");
-        n.close();
-      };
-      setTimeout(() => {
-        try {
-          n.close();
-        } catch (_) {}
-      }, 8000);
-    } catch (_) {}
+    } catch (e) {
+      log("service worker notification unavailable", e && e.message);
+    }
   }
 
   /* ---------- in-app banner ---------- */
@@ -260,10 +247,10 @@
     chat = chat || {};
     myUid = String(myUid || "");
     const candidates = [
-      chat.userId,
       chat.peerId,
       chat.otherUid,
       chat.otherId,
+      chat.userId,
       chat.uid,
       chat.senderId
     ];
@@ -351,25 +338,22 @@
       }
       if (isOnChatWith(openId)) return;
 
-      const name =
-        c.name || c.displayName || c.username || c.peerName || "Someone";
-      const photo =
-        c.photoURL || c.avatar || c.profilePic || c.peerPhoto || c.photo || "";
-
+      let name = c.name || c.displayName || c.username || c.peerName || "Someone";
+      const genericName = ["viewora user", "unknown user", "user", "someone", "new user"].includes(String(name).trim().toLowerCase());
+      const photo = c.photoURL || c.avatar || c.profilePic || c.peerPhoto || c.photo || "";
       log("new message from", openId, lastText);
-
-      if (window.VieworaSounds && window.VieworaSounds.onNewMessage) {
-        window.VieworaSounds.onNewMessage(openId);
-      } else {
-        playMessageSound();
-      }
-      showBanner({
-        name: name,
-        text: lastText,
-        photo: photo,
-        peerId: openId
-      });
-      showSystemNotification(name, lastText, openId);
+      if (window.VieworaSounds && window.VieworaSounds.onNewMessage) window.VieworaSounds.onNewMessage(openId);
+      else playMessageSound();
+      const displayAlert = function (resolvedName) {
+        showBanner({ name: resolvedName, text: lastText, photo: photo, peerId: openId });
+        showSystemNotification(resolvedName, lastText, openId, key);
+      };
+      if (genericName) {
+        db.ref("users/" + openId).once("value").then(function (profile) {
+          const u = profile.val() || {};
+          displayAlert(u.displayName || u.fullName || u.name || u.username || "Someone");
+        }).catch(function () { displayAlert("Someone"); });
+      } else displayAlert(name);
     });
   }
 
@@ -419,7 +403,8 @@
       return;
     }
 
-    ensureNotifPermission();
+    // Permission is requested only from the explicit Notification Settings action.
+    // This listener never prompts automatically during page load.
 
     if (chatsRef) {
       try {
