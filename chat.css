@@ -4428,3 +4428,26 @@ body, .chatPage, #chatApp, .chatShell {
   color: #fff;
 }
 .iconButton:active { background: rgba(255,255,255,.1); }
+
+
+/* Reply preview tight — no extra gap above message text */
+.messageBubble .messageReplyPreview {
+  margin: 0 0 4px 0 !important;
+  padding: 6px 8px !important;
+  border-radius: 8px !important;
+  line-height: 1.25 !important;
+}
+.messageBubble .messageReplyPreview + .textMessage,
+.messageBubble .messageReplyPreview + div,
+.messageBubble .messageReplyPreview + .imageMessage,
+.messageBubble .messageReplyPreview + .mediaMessage {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+.messageRow .messageBubble {
+  gap: 0 !important;
+}
+.replyPreviewBar {
+  margin: 0 !important;
+  padding: 8px 12px !important;
+}

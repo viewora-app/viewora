@@ -1,4 +1,19 @@
 
+function vieworaSafeName(user, fallback) {
+  try {
+    if (!user || typeof user !== "object") return fallback || "Viewora User";
+    if (user.deleted === true || user.isDeleted === true || user.disabled === true || user.suspended === true || user.accountStatus === "deleted" || user.accountStatus === "suspended") {
+      return "Viewora User";
+    }
+    var n = user.displayName || user.name || user.username || user.handle || "";
+    n = String(n).trim();
+    if (!n || /^user$/i.test(n) || n === "undefined") return fallback || "Viewora User";
+    return n;
+  } catch (e) {
+    return fallback || "Viewora User";
+  }
+}
+
 /* VIEWORA_CUSTOM_CONFIRM */
 function vieworaConfirm(opts) {
   return new Promise(function (resolve) {
@@ -1025,6 +1040,37 @@ function vieworaEnsureSelfChat() {
   }
 }
 
+
+
+async function updateRequestsBadge() {
+  try {
+    var el = document.getElementById("requestsBadge");
+    var btn = document.getElementById("requestsBtn");
+    if (!el || typeof firebase === "undefined" || !firebase.auth || !firebase.auth().currentUser) return;
+    var uid = firebase.auth().currentUser.uid;
+    var db = firebase.database();
+    var count = 0;
+    try {
+      var snap = await db.ref("messageRequests/" + uid).once("value");
+      if (snap.exists()) count = Object.keys(snap.val() || {}).length;
+    } catch (e) {}
+    if (!count) {
+      try {
+        var p = await db.ref("pendingInbox/" + uid).once("value");
+        if (p.exists()) count = Object.keys(p.val() || {}).length;
+      } catch (e) {}
+    }
+    if (count > 0) {
+      el.textContent = String(count);
+      el.classList.remove("hidden");
+      if (btn) btn.classList.add("has-requests");
+    } else {
+      el.textContent = "0";
+      el.classList.add("hidden");
+      if (btn) btn.classList.remove("has-requests");
+    }
+  } catch (e) {}
+}
 
 async function acceptMessageRequest(peerUid) {
   try {
