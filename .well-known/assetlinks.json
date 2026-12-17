@@ -1,12 +1,8 @@
-{
-    "target":  {
-                   "sha256_cert_fingerprints":  [
-                                                    "32:83:54:D0:29:60:F8:D6:A6:65:44:2A:33:EA:2B:86:97:33:BB:5F:A4:50:1F:DC:BE:AC:33:E8:EE:09:58:DD"
-                                                ],
-                   "namespace":  "android_app",
-                   "package_name":  "com.viewora.app"
-               },
-    "relation":  [
-                     "delegate_permission/common.handle_all_urls"
-                 ]
-}
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.viewora.app",
+        "sha256_cert_fingerprints": ["32:83:54:D0:29:60:F8:D6:A6:65:44:2A:33:EA:2B:86:97:33:BB:5F:A4:50:1F:DC:BE:AC:33:E8:EE:09:58:DD"]
+      }
+    }]
